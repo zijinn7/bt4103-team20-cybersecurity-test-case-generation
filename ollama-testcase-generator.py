@@ -70,7 +70,7 @@ def generate_test_case(requirement):
 # Step 5: Demo run
 # ============================================================
 if __name__ == "__main__":
-    requirement = "SOP for Security Testing of DBS Dig.txt"
+    requirement = "example_app_requirements_dbs.txt"
     print("Requirement:", requirement)
     output = generate_test_case(requirement)
     print("\nGenerated Test Case:\n")
