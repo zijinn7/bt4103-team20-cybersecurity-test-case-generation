@@ -83,7 +83,10 @@ if __name__ == "__main__":
         try:
             output = generate_test_case(req)
             print(f"Generated test case:\n{output}\n{'-'*40}")
-            results.append({"requirement": req, "generated_test_case": output})
+            best_match_row = find_best_pattern(req)
+            row_dict = best_match_row.to_dict()
+            row_dict["generated_test_case"] = output
+            results.append(row_dict)
         except Exception as e:
             import traceback
             print(f"Error generating test case for '{req}': {e}")
