@@ -7,6 +7,7 @@ model_name = "meta-llama/Llama-2-7b-hf"
 tokenizer = AutoTokenizer.from_pretrained(model_name, cache_dir="D:/llama2-7b")
 model = AutoModelForCausalLM.from_pretrained(model_name, cache_dir="D:/llama2-7b", device_map="auto", torch_dtype="auto")
 
+# TEST RUN
 # Read input from txt file
 with open('SOP for Security Testing of DBS Dig.txt', 'r', encoding='utf-8') as f:
     input_text = f.read()
