@@ -1,142 +1,59 @@
-SOP for Security Testing of DBS Digibank Application
-1. Objective
+1. Authentication & Identity
 
-To systematically test the DBS Digibank application (web and mobile) for basic security vulnerabilities in authentication, authorization, data protection, and transaction integrity.
+User login with User ID and PIN (app/web)
 
-2. Scope
+Digital Token setup on mobile device (mandatory for online/mobile transactions)
 
-In-Scope Features (from PDF):
+Use of One-Time Password (OTP) via SMS during setup
 
-User login (User ID + PIN)
+Push notification approval for transaction authentication
 
-Digital Token setup & OTP authentication
+Manual OTP generation when offline / no internet access
 
-Funds transfer (local & overseas)
+Additional email OTP required for high-risk transactions
 
-Investment module (Equities, Funds, FX, Fixed Deposits)
+Support for biometric login (Face ID / Touch ID)
 
-eStatements access
+Ability to change login/security settings in app
 
-Updating personal information (contact details, transfer limits)
+2. Transaction Security
 
-Out-of-Scope: Bank backend systems, production servers, third-party integrations not described.
+Digital Token required for all online and mobile transactions
 
-3. Roles & Responsibilities
+OTP validation for fund transfers (local & overseas)
 
-Test Engineer / Student Tester: Executes test cases, documents findings.
+Two-factor authentication (2FA) for updating personal details (e.g., phone number)
 
-Compliance Lead / Mentor: Reviews vulnerabilities, validates remediation steps.
+Transfer limits (local, overseas, ATM/debit card) configurable by user, with authentication required
 
-Project Team: Integrates test outputs with OWASP ZAP or other tools.
+Alerts and notifications for high-value or overseas transactions
 
-4. Pre-Requisites
+3. Data Protection & Access
 
-Test environment (staging or sandbox system).
+eStatements accessible instantly (up to 7 years of history)
 
-Valid test accounts with role-based permissions.
+Portfolio and account data accessible only after authentication
 
-Installed tools:
+App & security settings (Peek Balance, biometrics) configurable by user
 
-OWASP ZAP (proxy-based security testing).
+Secure update of contact details (requires 2FA)
 
-Burp Suite (optional).
+4. High-Risk Functions
 
-Browser DevTools and mobile testing emulator.
+Funds Transfers
 
-Security test case generator (from your Intelligent Test Generator deliverable).
+Local transfers (with daily limits)
 
-5. Test Methodology
+Overseas transfers (DBS Remit, with preferential FX rates and OTP validation)
 
-Follow OWASP Top 10 categories, adapted to the app features.
+Investment Transactions
 
-Step 1: Authentication & Session Management
+Equities trading across 7 markets
 
-Verify login requires valid credentials (reject weak PINs, enforce lockouts).
+Funds investment in 400+ funds
 
-Test brute force resistance (rate limiting).
+FX trading in 9 currencies
 
-Ensure Digital Token/OTP cannot be bypassed.
+Fixed deposit placements in multiple currencies
 
-Confirm session timeout after inactivity.
-
-Step 2: Access Control
-
-Attempt to access restricted pages (e.g., investment or transfer features) without login.
-
-Verify normal users cannot access privileged functions.
-
-Step 3: Data Protection
-
-Inspect network traffic via proxy → confirm sensitive data (PIN, OTP, account number) is encrypted (TLS/HTTPS).
-
-Check mobile app storage for cached sensitive data (no plaintext credentials).
-
-Step 4: Transaction Security
-
-Test fund transfer modification (man-in-the-middle via ZAP) → confirm tampering is detected.
-
-Validate OTP required for high-risk actions (overseas transfers, limit changes).
-
-Test double-submit to detect replay attacks.
-
-Step 5: Input Validation
-
-Run automated scans for SQL Injection, XSS, CSRF on forms (login, search, transfers).
-
-Attempt file upload tests (if supported).
-
-Step 6: Logging & Alerts
-
-Trigger failed login attempts multiple times → confirm account lockout and alert.
-
-Test unusual activities (large overseas transfer) → confirm additional checks.
-
-6. Test Case Examples
-
-Login Page
-
-Ensure only registered users can login (invalid users rejected).
-
-Test SQL injection payload in username field (' OR '1'='1).
-
-Verify password/PIN not visible in browser storage.
-
-Funds Transfer
-
-Attempt transfer without OTP.
-
-Modify transfer amount in HTTP request (should be rejected).
-
-Verify daily limits cannot be bypassed.
-
-Digital Token
-
-Ensure first-time use requires both email OTP and mobile OTP.
-
-Test replay of old OTP (should be invalid).
-
-7. Documentation & Reporting
-
-Record each test in a Security Test Log with:
-
-Test Case ID
-
-Step Description
-
-Expected Result
-
-Actual Result
-
-Status (Pass/Fail)
-
-Summarize vulnerabilities by severity (High/Medium/Low).
-
-Provide screenshots and ZAP/Burp logs where applicable.
-
-8. Exit Criteria
-
-All high and medium severity vulnerabilities tested and reported.
-
-Documentation of at least 20 test cases across login, transfer, investment, and update features.
-
-Final report submitted to sponsor with recommendations.
+Changing transaction limits for transfers and ATM/debit cards
