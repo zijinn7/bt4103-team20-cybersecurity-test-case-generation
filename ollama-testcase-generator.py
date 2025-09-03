@@ -90,15 +90,32 @@ if __name__ == "__main__":
     # -------------------------------------------------
     with open("example_app_requirements_dbs.txt", "r", encoding="utf-8") as f:
         requirements = [line.strip() for line in f if line.strip()]
-    
-    requirements = [req for req in requirements if not req[0].isdigit() and ":" not in req]
-    
+
+    # Only filter out section headers (e.g., lines that start with a digit and a dot)
+    import re
+    filtered_requirements = [req for req in requirements if not re.match(r"^\d+\. ", req)]
+
+    print(f"Total requirements loaded: {len(requirements)}")
+    print(f"Requirements to process: {len(filtered_requirements)}")
+    print("Sample requirements:", filtered_requirements[:3])
+
     results = []
-    for req in requirements:
-        output = generate_test_case(req)
-        results.append({"requirement": req, "generated_test_case": output})
-    
-    results_df = pd.DataFrame(results)
-    results_df.to_csv("generated_test_cases.csv", index=False, encoding="utf-8")
+    for req in filtered_requirements:
+        print(f"Generating test case for: {req}")
+        try:
+            output = generate_test_case(req)
+            print(f"Generated test case:\n{output}\n{'-'*40}")
+            results.append({"requirement": req, "generated_test_case": output})
+        except Exception as e:
+            import traceback
+            print(f"Error generating test case for '{req}': {e}")
+            traceback.print_exc()
+
+    try:
+        results_df = pd.DataFrame(results)
+        results_df.to_csv("generated_test_cases.csv", index=False, encoding="utf-8")
+        print(f"Saved {len(results)} test cases to generated_test_cases.csv")
+    except Exception as e:
+        print(f"Error saving CSV: {e}")
 
 
