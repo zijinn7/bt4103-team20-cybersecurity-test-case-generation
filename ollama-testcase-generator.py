@@ -77,20 +77,28 @@ def generate_test_case(requirement):
     outputs = hf_model.generate(**inputs, max_new_tokens=300)
     return tokenizer.decode(outputs[0], skip_special_tokens=True)
 
-# ============================================================
-# Step 6: Load requirements file and run generator
-# ============================================================
 if __name__ == "__main__":
-    # Load your extracted requirements document (one requirement per line)
+    # # -------------------------------
+    # # Single requirement test (debug)
+    # # -------------------------------
+    # requirement = "User login with User ID and PIN (app/web)"
+    # test_case = generate_test_case(requirement)
+    # print("\nGenerated Test Case:\n", test_case)
+
+    # -------------------------------------------------
+    # Original loop commented out for now
+    # -------------------------------------------------
     with open("example_app_requirements_dbs.txt", "r", encoding="utf-8") as f:
         requirements = [line.strip() for line in f if line.strip()]
-
-    # Filter out category headers like "1. Authentication & Identity"
+    
     requirements = [req for req in requirements if not req[0].isdigit() and ":" not in req]
-
-    # Generate test cases for each requirement
+    
+    results = []
     for req in requirements:
-        print("\n=== Requirement ===")
-        print(req)
         output = generate_test_case(req)
-        print("\nGenerated Test Case:\n", output)
+        results.append({"requirement": req, "generated_test_case": output})
+    
+    results_df = pd.DataFrame(results)
+    results_df.to_csv("generated_test_cases.csv", index=False, encoding="utf-8")
+
+
