@@ -1,7 +1,0 @@
-# packages to run jupyter notebooks
-ipykernel
-
-# packages for vector db notebook
-pymilvus
-sentence-transformers
-numpy
