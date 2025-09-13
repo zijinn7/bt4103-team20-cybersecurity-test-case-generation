@@ -1,6 +1,11 @@
+# pandas
+# numpy
+# matplotlib
+# seaborn
+# networkx
+# # scikit-learnq
+streamlit
+duckdb
 pandas
-numpy
-matplotlib
-seaborn
-networkx
-# scikit-learn
+pyarrow
+plotly
