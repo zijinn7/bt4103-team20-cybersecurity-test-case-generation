@@ -1,85 +1,88 @@
 import os
-from chains.career_recommend_chain import career_cypher_chain 
-from chains.course_vector_chain import course_vector_chain
-
+from dotenv import load_dotenv
 from langchain import hub
 from langchain.agents import AgentExecutor, Tool, create_openai_functions_agent
-from langchain.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_openai import ChatOpenAI
 
+import sys
+from pathlib import Path
+
+# Add the src directory to Python path
+sys.path.append(str(Path(__file__).parent.parent))
+
+# --- Custom imports (make sure these modules exist) ---
+from chains.career_cypher_chain import career_cypher_chain
+from chains.course_chain import qa_chain
+
+# --- Load environment variables ---
+load_dotenv()
 CAREER_AGENT_MODEL = os.getenv("CAREER_AGENT_MODEL")
 
-# System prompt
-career_agent_prompt = ChatPromptTemplate.from_messages([
-    ("system", """You are a career navigation assistant.
-    You answer questions about skills, career paths, and online courses.
-    Use the provided tools when necessary."""),
-    MessagesPlaceholder(variable_name="chat_history", optional=True),
-    ("user", "{input}"),
-    MessagesPlaceholder(variable_name="agent_scratchpad"),
-])
+# --- Load the latest standard prompt from LangChain Hub ---
+career_agent_prompt = hub.pull("hwchase17/openai-functions-agent")
 
+# --- Wrapper functions to ensure correct input format ---
+def graph_chain_wrapper(query: str) -> str:
+    """Wrapper to format input for career_cypher_chain"""
+    result = career_cypher_chain.invoke({"query": query})
+    return result.get("result", str(result))
 
-# Wrapper functions to handle tool invocation properly
-def query_graph(query: str) -> str:
-    """Wrapper for career_cypher_chain that handles input format."""
-    try:
-        result = career_cypher_chain.invoke({"query": query})
+def course_chain_wrapper(query: str) -> str:
+    """Wrapper to format input for qa_chain"""
+    result = qa_chain.invoke({"query": query})
+    # RetrievalQA returns different formats depending on version
+    if isinstance(result, dict):
         return result.get("result", str(result))
-    except Exception as e:
-        return f"Error querying graph: {str(e)}"
+    return str(result)
 
-
-def query_courses(query: str) -> str:
-    """Wrapper for course_vector_chain that handles input format."""
-    try:
-        result = course_vector_chain.invoke({"query": query})
-        return result.get("result", str(result))
-    except Exception as e:
-        return f"Error finding courses: {str(e)}"
-
-
-# Define tools
+# --- Define tools ---
 tools = [
     Tool(
-        name="Graph",
-        func=query_graph,  # Use wrapper function
-        description="""Useful for answering questions about:
-        - Which jobs use specific skills (e.g., "What jobs use Python?")
-        - Skills required for jobs (e.g., "What skills does a Data Scientist need?")
-        - Salaries or work experience for jobs (e.g., "What is the median salary for Mobile Developers?")
-        - Languages, databases, platforms used by jobs
-        Pass the user query directly as a string."""
+        name="CourseRecommendations",
+        func=course_chain_wrapper,
+        description=(
+            "Useful for recommending courses or learning resources based on skills, "
+            "topics, or career goals. Use this when users ask about courses, tutorials, "
+            "learning paths, or educational content. Input should be the user's question as a string."
+        ),
     ),
     Tool(
-        name="Courses",
-        func=query_courses,  # Use wrapper function
-        description="""Useful for recommending Coursera courses to learn specific skills.
-        Use when users ask about:
-        - Learning specific technologies (e.g., "courses for Kubernetes")
-        - Skill development (e.g., "how to learn machine learning")
-        - Course recommendations (e.g., "courses about CNNs")
-        Pass the skill or topic as a string."""
+        name="CareerGraph",
+        func=graph_chain_wrapper,
+        description=(
+            "Useful for answering questions about career paths, job transitions, "
+            "salary comparisons, required experience, skill requirements, or job similarities. "
+            "Use this for structured queries about career data and job relationships. "
+            "Input should be the user's question as a string."
+        ),
     ),
 ]
 
-# Chat model
+# --- Initialize model ---
 chat_model = ChatOpenAI(
     model=CAREER_AGENT_MODEL,
     temperature=0,
 )
- 
-# Create agent
+
+# --- Create OpenAI function-calling agent ---
 career_rag_agent = create_openai_functions_agent(
     llm=chat_model,
     prompt=career_agent_prompt,
     tools=tools,
 )
 
-# Executor
+# --- Wrap the agent in an executor for orchestration and debugging ---
 career_rag_agent_executor = AgentExecutor(
     agent=career_rag_agent,
     tools=tools,
     return_intermediate_steps=True,
     verbose=True,
 )
+
+# # --- Test the agent ---
+# if __name__ == "__main__":
+#     test_query = "Which jobs are most similar to Developer, back-end?"
+#     result = career_rag_agent_executor.invoke({"input": test_query})
+    
+#     print("\n🤖 Agent Response:")
+#     print(result.get("output", result))
