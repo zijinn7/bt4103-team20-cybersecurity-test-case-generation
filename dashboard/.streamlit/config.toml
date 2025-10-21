@@ -1,6 +1,6 @@
 # .streamlit/config.toml
 [theme]
-primaryColor = "#5D5FEF"
-backgroundColor = "#F3F5F7"
+primaryColor = "#884DFF"
+backgroundColor = "#F8F9FA"
 secondaryBackgroundColor = "#E0E6ED"
 textColor = "#0E1D2C"

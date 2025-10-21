@@ -288,7 +288,7 @@ def create_scatter_chart(stats_df: pd.DataFrame) -> alt.Chart:
         color=alt.Color('count:Q',
                         scale=alt.Scale(
                             # Replace with your desired start and end colors
-                            range=['#a1c4fd', '#c33764']
+                            range=["#884DFF", 'yellow']
                         ),
                         legend=alt.Legend(
                             title='Number of Respondents',
@@ -296,7 +296,7 @@ def create_scatter_chart(stats_df: pd.DataFrame) -> alt.Chart:
                             orient='right',
                             symbolSize=30, labelFontSize=8, titleFontSize=10)),
         tooltip=['role', 'avg_work_exp', 'median_comp', 'mean_comp', 'count']
-    ).properties(height=300)
+    ).properties(height=365)
     return base
 
 
@@ -313,13 +313,13 @@ def create_role_bar_chart(role_counts: pd.DataFrame) -> alt.Chart:
         return alt.Chart(pd.DataFrame(columns=['role', 'count'])).mark_bar()
     return (
         alt.Chart(role_counts)
-        .mark_bar(color="#0095FF")
+        .mark_bar(color='#C5A8FF')  # "#0095FF")
         .encode(
             x=alt.X('count:Q', title='Number of Respondents'),
             y=alt.Y('role:N', sort='-x', title='Job Role'),
             tooltip=['role', 'count']
         )
-        .properties(height=360)
+        .properties(height=420)
     )
 
 
@@ -365,7 +365,7 @@ def create_box_chart(stats_df: pd.DataFrame, selected_roles: List[str]) -> alt.C
                 y=alt.Y('role:N', sort='-x'),
                 x='median_comp:Q'
             )
-        ).properties(height=790)  # , width=350)
+        ).properties(height=920)  # , width=350)
     )
 
 
@@ -382,7 +382,7 @@ def create_satisfaction_bar_chart(sat_df: pd.DataFrame) -> alt.Chart:
             # color=alt.Color('avg_sat:Q', scale=alt.Scale(scheme='greens')),
             tooltip=['role', 'avg_sat']
         )
-        .properties(height=300)
+        .properties(height=420)
     )
 
 
@@ -531,19 +531,24 @@ def main() -> None:
     st.set_page_config(page_title="2025 Global Landscape", layout="wide")
 
     # ---------- page CSS: card spacing + (optional) sticky right column ----------
+    # st.markdown("""
+    #     <style>
+    #     .tile {
+    #         padding: 0.8rem 1rem;
+    #         background: var(--background-color);
+    #         border-radius: 14px;
+    #         border: 1px solid rgba(0,0,0,0.06);
+    #         margin-bottom: 1.2rem;
+    #     }
+    #     .tile h3 {margin: 0 0 .25rem 0;}
+    #     .sticky-right {position: sticky; top: 1rem; background: var(--secondary-background-color);}
+    #     </style>
+    # """, unsafe_allow_html=True)
     st.markdown("""
         <style>
-        .tile {
-            padding: 0.8rem 1rem;
-            background: var(--background-color);
-            border-radius: 14px;
-            border: 1px solid rgba(0,0,0,0.06);
-            margin-bottom: 1.2rem;
-        }
-        .tile h3 {margin: 0 0 .25rem 0;}
-        .sticky-right {position: sticky; top: 1rem;}
+        .sticky-right { position: sticky; top: 1rem; }
         </style>
-    """, unsafe_allow_html=True)
+        """, unsafe_allow_html=True)
 
     # ---------- load ----------
     if not os.path.isfile(CSV_PATH):
@@ -553,12 +558,30 @@ def main() -> None:
 
     # ---------- sidebar (global filters applied to all tiles) ----------
     # Make sidebar narrower via injected CSS
+    # st.markdown("""
+    #     <style>
+    #     [data-testid="stSidebar"] {
+    #         min-width: 180px;
+    #         max-width: 180px;
+    #         width: 180px;
+    #     }
+    #     </style>
+    # """, unsafe_allow_html=True)
     st.markdown("""
         <style>
         [data-testid="stSidebar"] {
-            min-width: 180px;
-            max-width: 180px;
-            width: 180px;
+            background: transparent !important;
+            padding: 0 !important;
+            margin: 0 !important;
+        }
+        [data-testid="stSidebar"] > div:first-child {
+            background: var(--secondary-background-color);
+            border-radius: 16px;
+            border: 5px solid rgba(0,0,0,0.08);
+            margin: 7rem 0.5rem 1.5rem 0.5rem;
+            padding: 1.2rem 1rem 1.2rem 1rem;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+            height: calc(50vh);
         }
         </style>
     """, unsafe_allow_html=True)
@@ -583,21 +606,64 @@ def main() -> None:
     left_col1, left_col2, right_col = st.columns([1.3, 1.1, 1.0], gap="large")
 
     # === RIGHT COLUMN (spans rows): Salary Distribution by Role ===
+    # with right_col:
+    #     with st.container():
+    #         st.markdown('<div class="tile sticky-right">',
+    #                     unsafe_allow_html=True)
+    #         # Streamlit layout: subheader left, filters right, chart below
+    #         sub_col, filter_col = st.columns([2, 1])
+    #         with sub_col:
+    #             st.subheader("Salary Distribution by Role")
+    #         with filter_col:
+    #             selected_roles_salary = st.multiselect(
+    #                 "",  # No label
+    #                 options=distinct_roles,
+    #                 default=[],
+    #                 key="salary_roles",
+    #                 label_visibility="collapsed"
+    #             )
+    #             comp_series = filtered_df['comp'].dropna()
+    #             if not comp_series.empty:
+    #                 comp_min, comp_max = float(
+    #                     comp_series.min()), float(comp_series.max())
+    #                 salary_range = st.slider(
+    #                     "Yearly Compensation Range (USD)",
+    #                     min_value=comp_min,
+    #                     max_value=comp_max,
+    #                     value=(comp_min, comp_max),
+    #                     key="salary_range"
+    #                 )
+    #         # Now show the chart below
+    #         if comp_series.empty:
+    #             st.info("No compensation data available.")
+    #         else:
+    #             comp_stats = compute_compensation_stats(
+    #                 filtered_df, selected_roles_salary, salary_range)
+    #             if comp_stats.empty:
+    #                 st.info("No data for chosen roles/range.")
+    #             else:
+    #                 box_chart = create_box_chart(
+    #                     comp_stats, selected_roles_salary)
+    #                 st.altair_chart(box_chart, use_container_width=True)
+    #         st.markdown('</div>', unsafe_allow_html=True)
     with right_col:
-        with st.container():
-            st.markdown('<div class="tile sticky-right">',
-                        unsafe_allow_html=True)
-            # Streamlit layout: subheader left, filters right, chart below
+        # sticky container via CSS (optional)
+        st.markdown("""
+            <style>
+            .sticky-right { position: sticky; top: 1rem; }
+            </style>
+            """, unsafe_allow_html=True)
+        # native bordered container (the card)
+        with st.container(border=True):
+            st.markdown('<div class="sticky-right">', unsafe_allow_html=True)
+
             sub_col, filter_col = st.columns([2, 1])
             with sub_col:
                 st.subheader("Salary Distribution by Role")
             with filter_col:
                 selected_roles_salary = st.multiselect(
-                    "",  # No label
-                    options=distinct_roles,
-                    default=[],
-                    key="salary_roles",
-                    label_visibility="collapsed"
+                    "", options=distinct_roles, default=[],
+                    key="salary_roles", label_visibility="collapsed"
                 )
                 comp_series = filtered_df['comp'].dropna()
                 if not comp_series.empty:
@@ -605,99 +671,132 @@ def main() -> None:
                         comp_series.min()), float(comp_series.max())
                     salary_range = st.slider(
                         "Yearly Compensation Range (USD)",
-                        min_value=comp_min,
-                        max_value=comp_max,
-                        value=(comp_min, comp_max),
-                        key="salary_range"
+                        min_value=comp_min, max_value=comp_max,
+                        value=(comp_min, comp_max), key="salary_range"
                     )
-            # Now show the chart below
+
             if comp_series.empty:
                 st.info("No compensation data available.")
             else:
                 comp_stats = compute_compensation_stats(
-                    filtered_df, selected_roles_salary, salary_range)
+                    filtered_df, selected_roles_salary, salary_range
+                )
                 if comp_stats.empty:
                     st.info("No data for chosen roles/range.")
                 else:
                     box_chart = create_box_chart(
                         comp_stats, selected_roles_salary)
                     st.altair_chart(box_chart, use_container_width=True)
+
             st.markdown('</div>', unsafe_allow_html=True)
 
     # === LEFT GRID – ROW 1: (A) Salary vs Experience scatter  (B) Job Role Distribution bar ===
     with left_col1:
-        st.markdown('<div class="tile">', unsafe_allow_html=True)
-        st.subheader("Compensation vs Experience")
-        # st.caption("Median compensation versus average years of experience.")
-
-        comp_nonnull = filtered_df['comp'].dropna()
-        if comp_nonnull.empty:
-            st.info("No compensation data available for current filters.")
-        else:
-            cmin, cmax = float(comp_nonnull.min()), float(comp_nonnull.max())
-            # Per-chart role multi-select (optional)
-            roles_scatter = st.multiselect(
-                "Roles (optional)", distinct_roles, default=[], key="scatter_roles")
-            # Per-chart comp range
-            srange = st.slider("Yearly Compensation Range (USD)", min_value=cmin, max_value=cmax, value=(
-                cmin, cmax), key="scatter_comp")
-            comp_stats_all = compute_compensation_stats(
-                filtered_df,
-                selected_roles=roles_scatter,
-                salary_range=srange
-            )
-            scatter = create_scatter_chart(
-                comp_stats_all)  # .properties(height=360)
-            st.altair_chart(scatter, use_container_width=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+        # sticky container via CSS (optional)
+        st.markdown("""
+            <style>
+            .sticky-right { position: sticky; top: 1rem; }
+            </style>
+            """, unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown('<div class="sticky-right">', unsafe_allow_html=True)
+            sub_col, filter_col = st.columns([2, 1])
+            with sub_col:
+                st.subheader("Compensation vs Experience")
+            with filter_col:
+                comp_nonnull = filtered_df['comp'].dropna()
+                if not comp_nonnull.empty:
+                    roles_scatter = st.multiselect(
+                        "", distinct_roles, default=[], key="scatter_roles", label_visibility="collapsed")
+                    cmin, cmax = float(comp_nonnull.min()), float(
+                        comp_nonnull.max())
+                    srange = st.slider("Yearly Compensation Range (USD)", min_value=cmin, max_value=cmax, value=(
+                        cmin, cmax), key="scatter_comp")
+            if comp_nonnull.empty:
+                st.info("No compensation data available for current filters.")
+            else:
+                comp_stats_all = compute_compensation_stats(
+                    filtered_df,
+                    selected_roles=roles_scatter if 'roles_scatter' in locals() else [],
+                    salary_range=srange if 'srange' in locals() else (0, 0)
+                )
+                scatter = create_scatter_chart(comp_stats_all)
+                st.altair_chart(scatter, use_container_width=True)
+            st.markdown('</div>', unsafe_allow_html=True)
 
     with left_col2:
-        st.markdown('<div class="tile">', unsafe_allow_html=True)
-        st.subheader("Job Role Distribution")
-        # st.caption(
-        #     "Counts of respondents by role within the selected experience range.")
-
-        exp_nonnull = filtered_df['work_exp'].dropna()
-        if exp_nonnull.empty:
-            st.info("No experience data available.")
-        else:
-            emin, emax = float(exp_nonnull.min()), float(exp_nonnull.max())
-            exp_range = st.slider("Experience Range (years)", min_value=emin, max_value=emax, value=(emin, emax),
-                                  key="role_exp")
-            role_counts = compute_role_distribution(filtered_df, exp_range)
-            bar_roles = create_role_bar_chart(
-                role_counts)  # .properties(height=360)
-            st.altair_chart(bar_roles, use_container_width=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+        # sticky container via CSS (optional)
+        st.markdown("""
+            <style>
+            .sticky-right { position: sticky; top: 1rem; }
+            </style>
+            """, unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown('<div class="sticky-right">', unsafe_allow_html=True)
+            sub_col, filter_col = st.columns([2, 1])
+            with sub_col:
+                st.subheader("Job Role Distribution")
+            with filter_col:
+                exp_nonnull = filtered_df['work_exp'].dropna()
+                if not exp_nonnull.empty:
+                    emin, emax = float(exp_nonnull.min()), float(
+                        exp_nonnull.max())
+                    exp_range = st.slider("Experience Range (years)", min_value=emin, max_value=emax, value=(
+                        emin, emax), key="role_exp")
+            if exp_nonnull.empty:
+                st.info("No experience data available.")
+            else:
+                role_counts = compute_role_distribution(
+                    filtered_df, exp_range if 'exp_range' in locals() else (0, 0))
+                bar_roles = create_role_bar_chart(role_counts)
+                st.altair_chart(bar_roles, use_container_width=True)
+            st.markdown('</div>', unsafe_allow_html=True)
 
     # === LEFT GRID – ROW 2: (C) Worked vs Desired (placeholder)  (D) Job Satisfaction ===
     with left_col1:
-        st.markdown('<div class="tile">', unsafe_allow_html=True)
-        st.subheader("Worked With vs Desired Skills")
-        # st.caption(
-        #     "Placeholder — per-chart filters below will be used in the final version.")
-        _ = st.selectbox("Skill Type", ['Language', 'Database', 'Web Framework', 'Cloud Platform', 'Dev Environment'],
-                         index=0, key="skills_type")
-        _ = st.multiselect("Filter roles (optional)",
-                           options=distinct_roles, default=[], key="skills_roles")
-        st.info(
-            "This will compare skills respondents used vs want to use. Implementation coming soon.")
-        st.markdown('</div>', unsafe_allow_html=True)
+        # sticky container via CSS (optional)
+        st.markdown("""
+            <style>
+            .sticky-right { position: sticky; top: 1rem; }
+            </style>
+            """, unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown('<div class="sticky-right">', unsafe_allow_html=True)
+            sub_col, filter_col = st.columns([2, 1])
+            with sub_col:
+                st.subheader("Worked With vs Desired Skills")
+            with filter_col:
+                _ = st.selectbox("", ['Language', 'Database', 'Web Framework', 'Cloud Platform',
+                                      'Dev Environment'], index=0, key="skills_type", label_visibility="collapsed")
+                _ = st.multiselect("", options=distinct_roles, default=[
+                ], key="skills_roles", label_visibility="collapsed")
+            st.info(
+                "This will compare skills respondents used vs want to use. Implementation coming soon.")
+            st.markdown('</div>', unsafe_allow_html=True)
 
     with left_col2:
-        st.markdown('<div class="tile">', unsafe_allow_html=True)
-        st.subheader("Job Satisfaction by Role")
-        # st.caption("Average job satisfaction score per role.")
-        roles_sat = st.multiselect(
-            "Roles (empty = all)", options=distinct_roles, default=[], key="sat_roles")
-        sat_df = compute_job_satisfaction(filtered_df, roles_sat)
-        if sat_df.empty:
-            st.info("No job satisfaction data for current selection.")
-        else:
-            sat_chart = create_satisfaction_bar_chart(
-                sat_df)  # .properties(height=360)
-            st.altair_chart(sat_chart, use_container_width=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+        # sticky container via CSS (optional)
+        st.markdown("""
+            <style>
+            .sticky-right { position: sticky; top: 1rem; }
+            </style>
+            """, unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown('<div class="sticky-right">', unsafe_allow_html=True)
+            sub_col, filter_col = st.columns([2, 1])
+            with sub_col:
+                st.subheader("Job Satisfaction by Role")
+            with filter_col:
+                roles_sat = st.multiselect("", options=distinct_roles, default=[
+                ], key="sat_roles", label_visibility="collapsed")
+            sat_df = compute_job_satisfaction(
+                filtered_df, roles_sat if 'roles_sat' in locals() else [])
+            if sat_df.empty:
+                st.info("No job satisfaction data for current selection.")
+            else:
+                sat_chart = create_satisfaction_bar_chart(sat_df)
+                st.altair_chart(sat_chart, use_container_width=True)
+            st.markdown('</div>', unsafe_allow_html=True)
 
 
 if __name__ == "__main__":
