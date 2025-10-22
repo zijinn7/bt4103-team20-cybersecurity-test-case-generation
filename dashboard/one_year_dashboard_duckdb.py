@@ -265,6 +265,77 @@ def compute_job_satisfaction(
     return sats
 
 
+SKILL_COLS = {
+    "Language": ("language_have", "language_want"),
+    "Database": ("database_have", "database_want"),
+    "Web Framework": ("webframe_have", "webframe_want"),
+    "Cloud Platform": ("platform_have", "platform_want"),
+    "Dev Environment": ("devenvs_have", "devenvs_want"),
+}
+def compute_skills_pct(
+    df: pd.DataFrame,
+    skill_type: str,
+    selected_roles: List[str] | None = None,
+) -> pd.DataFrame:
+    """Compute worked/want percentages 
+
+    Args:
+        df: Filtered responses DataFrame.
+        skill_type:
+        selected_roles: rows are filtered by selected_roles (if provided).
+
+    Returns:
+        A DataFrame with columns 'skill', 'worked_pct', 'want_pct'
+    """
+    if skill_type not in SKILL_COLS:
+        return pd.DataFrame(columns=["skill", "worked_pct", "want_pct"])
+
+    have_col, want_col = SKILL_COLS[skill_type]
+
+    data = df.copy()
+    if selected_roles:
+        data = data[data["role"].isin(selected_roles)]
+    
+    # drop na
+    data[have_col] = data[have_col].replace("NA", pd.NA)
+    data[want_col] = data[want_col].replace("NA", pd.NA)
+    data = data.dropna(subset=[have_col, want_col], how="all")
+    if data.empty:
+        return pd.DataFrame(columns=["skill", "worked_pct", "want_pct"])
+
+    # denominator = all respondents after global (and role) filters
+    denom = max(len(data), 1)
+
+    def split_count(col: str) -> pd.Series:
+        s = (
+            data[col]
+            .astype(str)
+            .str.split(";")
+            .explode()
+            .str.strip()
+        )
+        s = s[s.ne("")]  # drop empty tokens
+        return s.value_counts()
+
+    worked_counts = split_count(have_col)
+    want_counts = split_count(want_col)
+
+    # total respondents who mentioned each skill (in either column)
+    total_counts = worked_counts.add(want_counts, fill_value=0)
+    
+    # build table
+    all_skills = sorted(set(worked_counts.index).union(set(want_counts.index)))
+    out = pd.DataFrame({"skill": all_skills})
+    out["worked_pct"] = out["skill"].map(lambda k: 100.0 * worked_counts.get(k, 0) / denom)
+    out["want_pct"] = out["skill"].map(lambda k: 100.0 * want_counts.get(k, 0) / denom)
+    out["count"] = out["skill"].map(lambda k: total_counts.get(k, 0))
+
+    # sort by most mentioned, top 10
+    out = out.sort_values("count", ascending=False).head(10).reset_index(drop=True)
+    
+    return out
+
+
 def create_scatter_chart(stats_df: pd.DataFrame) -> alt.Chart:
     """Build an Altair scatter plot for salary vs experience by role.
 
@@ -384,6 +455,109 @@ def create_satisfaction_bar_chart(sat_df: pd.DataFrame) -> alt.Chart:
         )
         .properties(height=420)
     )
+
+def create_skills_diverging_dot_chart(skills_df: pd.DataFrame, title: str) -> alt.Chart:
+    """Create a diverging dot plot for worked with vs desired skills. """
+    if skills_df.empty:
+        return alt.Chart(pd.DataFrame({"msg": ["No data"]})).mark_text().encode(text="msg:N")
+
+    skills_df = skills_df.copy()
+    skills_df["skill"] = pd.Categorical(skills_df["skill"], categories=list(skills_df["skill"]), ordered=True)
+
+    base = alt.Chart(skills_df).properties(height=120 + 28 * len(skills_df), title=title)
+
+    base = base.transform_calculate(
+        worked_label="format(datum.worked_pct, '.1f') + '%'",
+        want_label="format(datum.want_pct, '.1f') + '%'"
+    )
+
+    # placeholder colours for now 
+    colour_worked = "#4F46E5"
+    colour_want = "#A78BFA"
+
+    # two-tone track
+    skills_df["midpoint"] = (skills_df["worked_pct"] + skills_df["want_pct"]) / 2
+
+    track_work = base.mark_rule(strokeWidth=5, color=colour_worked, opacity=0.7).encode(
+        y=alt.Y("skill:N", title=""),
+        x="worked_pct:Q",
+        x2="midpoint:Q"
+    )
+
+    track_want = base.mark_rule(strokeWidth=5, color=colour_want, opacity=0.7).encode(
+        y=alt.Y("skill:N", title=""),
+        x="midpoint:Q",
+        x2="want_pct:Q"
+    )
+
+    # dots 
+    dot_worked = base.mark_point(
+        size=110, filled=True, color=colour_worked
+    ).encode(
+        y="skill:N",
+        x=alt.X("worked_pct:Q", scale=alt.Scale(domain=[0, 100]), title="Percentage"),
+        tooltip=[
+            alt.Tooltip("skill:N", title="Skill"),
+            alt.Tooltip("worked_pct:Q", title="Worked With", format=".1f"),
+        ],
+    )
+
+    dot_want = base.mark_point(
+        size=110, filled=True, color=colour_want 
+    ).encode(
+        y="skill:N",
+        x=alt.X("want_pct:Q", scale=alt.Scale(domain=[0, 100])),
+        tooltip=[
+            alt.Tooltip("skill:N", title="Skill"),
+            alt.Tooltip("want_pct:Q", title="Want To Work With", format=".1f"),
+        ],
+    )
+
+    # % labels beside dots
+    # worked with
+    text_work_left = base.transform_filter(
+        "datum.worked_pct <= datum.want_pct"
+    ).mark_text(
+        align='right', dx=-10, baseline='middle', color=colour_worked, fontSize=11
+    ).encode(
+        y="skill:N", x="worked_pct:Q", text="worked_label:N"
+    )
+
+    text_work_right = base.transform_filter(
+        "datum.worked_pct > datum.want_pct"
+    ).mark_text(
+        align='left', dx=10, baseline='middle', color=colour_worked, fontSize=11
+    ).encode(
+        y="skill:N", x="worked_pct:Q", text="worked_label:N"
+    )
+
+    # want to work with
+    text_want_right = base.transform_filter(
+        "datum.want_pct >= datum.worked_pct"
+    ).mark_text(
+        align='left', dx=10, baseline='middle', color=colour_want, fontSize=11
+    ).encode(
+        y="skill:N", x="want_pct:Q", text="want_label:N"
+    )
+
+    text_want_left = base.transform_filter(
+        "datum.want_pct < datum.worked_pct"
+    ).mark_text(
+        align='right', dx=-10, baseline='middle', color=colour_want, fontSize=11
+    ).encode(
+        y="skill:N", x="want_pct:Q", text="want_label:N"
+    )
+
+    # combine layers
+    chart = (track_work + track_want + dot_worked + dot_want + text_work_left + text_work_right + text_want_left + text_want_right).configure_view(
+        strokeOpacity=0
+    ).configure_axisX(
+        grid=True, gridOpacity=0.08, tickCount=11
+    ).configure_title(
+        fontSize=14, anchor='start'
+    )
+
+    return chart
 
 
 # def main() -> None:
@@ -766,12 +940,33 @@ def main() -> None:
             with sub_col:
                 st.subheader("Worked With vs Desired Skills")
             with filter_col:
-                _ = st.selectbox("", ['Language', 'Database', 'Web Framework', 'Cloud Platform',
-                                      'Dev Environment'], index=0, key="skills_type", label_visibility="collapsed")
-                _ = st.multiselect("", options=distinct_roles, default=[
-                ], key="skills_roles", label_visibility="collapsed")
-            st.info(
-                "This will compare skills respondents used vs want to use. Implementation coming soon.")
+                # keep your existing controls
+                skills_type = st.selectbox(
+                    "",
+                    ['Language', 'Database', 'Web Framework', 'Cloud Platform', 'Dev Environment'],
+                    index=0, key="skills_type", label_visibility="collapsed"
+                )
+                skills_roles = st.multiselect(
+                    "",
+                    options=distinct_roles,
+                    default=[],
+                    key="skills_roles",
+                    label_visibility="collapsed"
+                )
+
+            # build the table from the globally filtered df
+            skills_df = compute_skills_pct(
+                filtered_df,
+                skill_type=skills_type,
+                selected_roles=skills_roles
+            )
+
+            if skills_df.empty:
+                st.info("No data for the selected filters.")
+            else:
+                chart_title = f"{skills_type}: Worked With vs Want To Work With"
+                st.altair_chart(create_skills_diverging_dot_chart(skills_df, chart_title), use_container_width=True)
+
             st.markdown('</div>', unsafe_allow_html=True)
 
     with left_col2:
