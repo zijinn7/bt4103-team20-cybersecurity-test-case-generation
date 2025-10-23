@@ -4,5 +4,10 @@ __pycache__/
 .venv/
 venv/
 */.venv/
+airflow/data/
+data/
+*.csv
+*.zip
+airflow/logs/
 chatbot/venv/
 .env
