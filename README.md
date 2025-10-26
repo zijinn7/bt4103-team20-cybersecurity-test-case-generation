@@ -14,7 +14,7 @@ source .venv/bin/activate   # Mac/Linux
 pip install -r requirements.txt
 ```
 
-3. run the etl
+3. run the etl(depreciated)
 
 - Convert the raw CSV survey data into parquet format for faster querying.
 
@@ -29,7 +29,8 @@ python etl/build_2025.py
 - After building the parquet, start the Streamlit dashboard:
 
 ```
-streamlit run ui/Dashboard_2025.py
+# streamlit run ui/Dashboard_2025.py
+streamlit run one_year_dashboard_duckdb.py
 ```
 
 - The app will open automatically in your browser (default: http://localhost:8501).You can filter by country and job role.
