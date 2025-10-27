@@ -3,10 +3,10 @@ One‑Year (2025) Dashboard – Stack Overflow Developer Survey
 ----------------------------------------------------------
 
 This Streamlit application implements the “2025 Global Landscape” dashboard
-for the Stack Overflow Developer Survey using a local DuckDB database.  The
+for the Stack Overflow Developer Survey using a local DuckDB database. The
 interface follows the layout and filtering behaviour described in your
 design document: a left sidebar provides high‑level filters (country and
-education level) and each chart offers its own additional controls.  The
+education level) and each chart offers its own additional controls. The
 dashboard comprises five visualisations:
 
 1. **Salary and Experience by Role** – a scatter plot summarising median
@@ -15,9 +15,8 @@ dashboard comprises five visualisations:
    role with a slider to restrict respondents by years of experience.
 3. **Salary Distribution by Role** – a compact box‑and‑whisker style
    summary for selected roles with a salary range slider.
-4. **Worked With vs Desired Skills** – a placeholder for your future
-   comparison of skills respondents have used versus those they want to
-   learn.
+4. **Worked With vs Desired Skills** – a diverging dot plot comparing
+   skills respondents have used versus those they want to learn.
 5. **Job Satisfaction by Role** – a bar chart of mean job satisfaction
    scores with an optional role filter.
 
