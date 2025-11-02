@@ -294,6 +294,73 @@ def compute_job_satisfaction(
 
     return job_sat
 
+def explode_skills(df: pd.DataFrame, skill_col: str, year_col: str = "year") -> pd.DataFrame:
+    """
+    Helper: turn a semicolon-separated skill column into one-row-per-skill.
+    """
+    tmp = df.dropna(subset=[skill_col, year_col]).copy()
+
+    # split and explode
+    tmp[skill_col] = tmp[skill_col].str.split(";")
+    tmp = tmp.explode(skill_col)
+
+    # clean whitespace
+    tmp[skill_col] = tmp[skill_col].str.strip()
+    tmp = tmp[tmp[skill_col] != ""]
+
+    return tmp
+
+SKILL_HAVE_COLS = {
+    "Language": "language_have",
+    "Database": "database_have",
+    "Platform": "platform_have",
+    "Web Framework": "webframe_have",
+}
+SKILL_WANT_COLS = {
+    "Language": "language_want",
+    "Database": "database_want",
+    "Platform": "platform_want",
+    "Web Framework": "webframe_want",
+}
+def compute_skill_counts(
+    df: pd.DataFrame,
+    skill_type: str,
+    mapping: dict,
+    year_col: str = "year",
+) -> pd.DataFrame:
+    """
+    Compute skill counts by year.
+
+    Args:
+        df: Filtered survey DataFrame.
+        skill_type: One of ["Language", "Database", "Platform", "Web Framework"].
+        mapping: Dictionary mapping skill_type to column name (e.g., SKILL_HAVE_COLS or SKILL_WANT_COLS).
+        year_col: Name of the year column.
+
+    Returns:
+        DataFrame with columns: year, skill, count
+    """
+    skill_col = mapping[skill_type]
+    df = df.dropna(subset=[year_col]).copy()
+
+    if df.empty:
+        return pd.DataFrame(columns=[year_col, "skill", "count"])
+
+    # explode chosen skill col
+    exploded = explode_skills(df, skill_col=skill_col, year_col=year_col)
+    if exploded.empty:
+        return pd.DataFrame(columns=[year_col, "skill", "count"])
+
+    skill_count = (
+        exploded
+        .groupby([year_col, skill_col])
+        .size()
+        .reset_index(name="count")
+        .rename(columns={skill_col: "skill"})
+    )
+
+    return skill_count
+
 
 def create_yearly_box_chart(stats_df: pd.DataFrame, year_col: str = "year") -> alt.Chart:
     """
@@ -402,6 +469,28 @@ def create_job_sat_heatmap(
 
     return chart
 
+def create_skill_line_chart(skills_df: pd.DataFrame) -> alt.Chart:
+    if skills_df.empty:
+        return alt.Chart(pd.DataFrame({"msg": ["No skill data for selection"]})).mark_text().encode(
+            text="msg"
+        )
+
+    base = alt.Chart(skills_df).encode(
+        x=alt.X("year:O", title="Year"),
+        y=alt.Y("count:Q", title="Count"),
+        color=alt.Color(
+            "skill:N",
+            title="Skill",
+            scale=alt.Scale(scheme="tableau20"),
+        ),
+        tooltip=["year:O", "skill:N", "count:Q"],
+    )
+
+    lines = base.mark_line(interpolate="monotone", strokeWidth=3)
+    points = base.mark_circle(size=40)
+
+    return (lines + points).properties(height=320)
+
 
 def main() -> None:
     """Entry point for the Streamlit dashboard (Multi-Year Trends)."""
@@ -462,16 +551,7 @@ def main() -> None:
     country_options = sorted(df['country'].dropna().unique())
     ed_options = sorted(df['ed_level'].dropna().unique())
     role_options = sorted(df['role'].dropna().unique())
-    # temporary mock data for layout testing
-    # country_options = ["Singapore", "United States", "India", "Germany"]
-    # ed_options = [
-    #     "Primary School", "Secondary School", "Bachelor's degree",
-    #     "Master's degree", "Doctorate"
-    # ]
-    # role_options = [
-    #     "Developer, front-end", "Developer, back-end", "Data Analyst",
-    #     "Data Engineer", "Product Manager"
-    # ]
+
     selected_countries = st.sidebar.multiselect(
         "Country", 
         options=country_options, default=[])
@@ -545,6 +625,7 @@ def main() -> None:
         # === LEFT — Row 2: (A) Skills Worked With  (B) Skills Desired ===
         c1, c2 = st.columns(2, gap="large")
 
+        # (A) Skills Worked With
         with c1:
             st.markdown("""
                 <style>
@@ -553,18 +634,77 @@ def main() -> None:
                 """, unsafe_allow_html=True)
             with st.container(border=True):
                 st.markdown('<div class="tile">', unsafe_allow_html=True)
+
                 sub_col, filter_col = st.columns([2, 1])
                 with sub_col:
                     st.subheader("Skills Worked With")
                 with filter_col:
-                    skills_type = st.selectbox("Skill Type", ['Language', 'Database', 'Web Framework', 'Cloud Platform', 'Dev Environment'],
-                            index=0, key="skills_worked_type", label_visibility="collapsed")
-                st.info(
-                    "This section will show trends in skills worked with from 2020 to 2025. "
-                    "Final chart will use years on the x-axis and counts on the y-axis, "
-                    "with color legend by skill. "
+                    skill_type = st.selectbox(
+                        "",
+                        ["Language", "Database", "Platform", "Web Framework"],
+                        index=0,
+                        key="skills_worked_type",
+                        label_visibility="collapsed",
+                    )
+
+                # aggregate
+                skills_counts = compute_skill_counts(
+                    filtered_df,
+                    skill_type=skill_type,
+                    mapping=SKILL_HAVE_COLS,
+                    year_col="year",
                 )
 
+                if skills_counts.empty:
+                    st.info("No skill data for chosen filters/range.")
+                else:
+                    # figure out what skills are available for this type
+                    available_skills = (
+                        skills_counts["skill"]
+                        .dropna()
+                        .sort_values()
+                        .unique()
+                        .tolist()
+                    )
+
+                    # get top 3 by total count
+                    top_skills = (
+                        skills_counts.groupby("skill")["count"]
+                        .sum()
+                        .sort_values(ascending=False)
+                        .head(3)
+                        .index
+                        .tolist()
+                    )
+
+                    # card-level multiselect
+                    selected_skills_card = st.multiselect(
+                        "Skills to display",
+                        options=available_skills,
+                        default=top_skills,
+                        key=f"skills_worked_select_{skill_type.replace(' ', '_')}",
+                        help="Pick which skills to show for this category.",
+                    )
+
+                    # apply the selection (fallback to top 3 if user cleared all)
+                    if selected_skills_card:
+                        skills_counts = skills_counts[
+                            skills_counts["skill"].isin(selected_skills_card)
+                        ]
+                    else:
+                        # user cleared everything, show top 3 again
+                        skills_counts = skills_counts[
+                            skills_counts["skill"].isin(top_skills)
+                        ]
+                        st.caption("No skills selected — showing top 5 for this category.")
+
+                    # plot
+                    skill_chart = create_skill_line_chart(skills_counts)
+                    st.altair_chart(skill_chart, use_container_width=True)
+
+                st.markdown('</div>', unsafe_allow_html=True)
+
+        # (B) Skills Desired
         with c2:
             st.markdown("""
                 <style>
@@ -573,17 +713,74 @@ def main() -> None:
                 """, unsafe_allow_html=True)
             with st.container(border=True):
                 st.markdown('<div class="tile">', unsafe_allow_html=True)
+
                 sub_col, filter_col = st.columns([2, 1])
                 with sub_col:
                     st.subheader("Skills Desired")
                 with filter_col:
-                    skills_type = st.selectbox("Skill Type", ['Language', 'Database', 'Web Framework', 'Cloud Platform', 'Dev Environment'],
-                            index=0, key="skills_desired_type", label_visibility="collapsed")
-                st.info(
-                    "This section will show trends in skills desired from 2020 to 2025. "
-                    "Final chart will use years on the x-axis and counts on the y-axis, "
-                    "with color legend by skill. "
+                    skill_type = st.selectbox(
+                        "",
+                        ["Language", "Database", "Platform", "Web Framework"],
+                        index=0,
+                        key="skills_desired_type",
+                        label_visibility="collapsed",
+                    )
+
+                # aggregate
+                skills_counts = compute_skill_counts(
+                    filtered_df,
+                    skill_type=skill_type,
+                    mapping=SKILL_WANT_COLS,
+                    year_col="year",
                 )
+
+                if skills_counts.empty:
+                    st.info("No skill data for chosen filters/range.")
+                else:
+                    # figure out what skills are available for this type
+                    available_skills = (
+                        skills_counts["skill"]
+                        .dropna()
+                        .sort_values()
+                        .unique()
+                        .tolist()
+                    )
+
+                    # get top 3 by total count
+                    top_skills = (
+                        skills_counts.groupby("skill")["count"]
+                        .sum()
+                        .sort_values(ascending=False)
+                        .head(3)
+                        .index
+                        .tolist()
+                    )
+
+                    # card-level multiselect
+                    selected_skills_card = st.multiselect(
+                        "Skills to display",
+                        options=available_skills,
+                        default=top_skills,
+                        key=f"skills_desired_select_{skill_type.replace(' ', '_')}",
+                        help="Pick which skills to show for this category.",
+                    )
+
+                    # apply the selection (fallback to top 3 if user cleared all)
+                    if selected_skills_card:
+                        skills_counts = skills_counts[
+                            skills_counts["skill"].isin(selected_skills_card)
+                        ]
+                    else:
+                        # user cleared everything, show top 3 again
+                        skills_counts = skills_counts[
+                            skills_counts["skill"].isin(top_skills)
+                        ]
+                        st.caption("No skills selected — showing top 5 for this category.")
+
+                    # plot
+                    skill_chart = create_skill_line_chart(skills_counts)
+                    st.altair_chart(skill_chart, use_container_width=True)
+
                 st.markdown('</div>', unsafe_allow_html=True)
 
     # === RIGHT — (A) Median Salary  (B) Job Satisfaction  (C) Learning Methods ===
@@ -594,7 +791,7 @@ def main() -> None:
             </style>
             """, unsafe_allow_html=True)
 
-        # Median Salary
+        # (A) Median Salary
         with st.container(border=True):
             st.markdown('<div class="tile">', unsafe_allow_html=True)
 
@@ -630,7 +827,7 @@ def main() -> None:
 
             st.markdown('</div>', unsafe_allow_html=True)
 
-        # Job Satisfaction
+        # (B) Job Satisfaction
         with st.container(border=True):
             st.markdown('<div class="tile">', unsafe_allow_html=True)
 
@@ -689,7 +886,7 @@ def main() -> None:
             st.markdown('</div>', unsafe_allow_html=True)
 
 
-        # Learning Methods (placeholder)
+        # (C) Learning Methods (placeholder)
         with st.container(border=True):
             st.markdown('<div class="tile">', unsafe_allow_html=True)
             st.subheader("Learning Methods Used")
