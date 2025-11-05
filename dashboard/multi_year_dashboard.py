@@ -884,12 +884,12 @@ def render_multi_year(active_tab="Multi-Year") -> None:
 
             st.markdown('</div>', unsafe_allow_html=True)
 
-        # (C) Learning Methods (placeholder)
-        with st.container(border=True):
-            st.markdown('<div class="tile">', unsafe_allow_html=True)
-            st.subheader("Learning Methods Used")
-            st.info("This will render a pie chart of learning methods.")
-            st.markdown('</div>', unsafe_allow_html=True)
+        # # (C) Learning Methods (placeholder)
+        # with st.container(border=True):
+        #     st.markdown('<div class="tile">', unsafe_allow_html=True)
+        #     st.subheader("Learning Methods Used")
+        #     st.info("This will render a pie chart of learning methods.")
+        #     st.markdown('</div>', unsafe_allow_html=True)
 
 
 if __name__ == "__main__":
