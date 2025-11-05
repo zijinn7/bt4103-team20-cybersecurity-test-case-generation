@@ -5,7 +5,8 @@ numpy
 # networkx
 # # scikit-learnq
 streamlit
-duckdb
+# duckdb
 pandas
 pyarrow
 plotly
+supabase

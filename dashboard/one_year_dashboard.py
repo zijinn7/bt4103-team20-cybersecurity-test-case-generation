@@ -45,105 +45,71 @@ Notes:
 import os
 from typing import List, Tuple
 
-import duckdb
+from supabase import create_client
 import numpy as np
 import pandas as pd
 import streamlit as st
 import altair as alt
 
-
-# Path to the survey results CSV.  Update this if your dataset lives in
-# another location.  The default expects the file in the working directory.
-CSV_PATH = '../data/raw/survey_results_public.csv'
+# Loading Supabase client
 
 
 @st.cache_data(show_spinner=False)
-def load_responses(csv_path: str) -> pd.DataFrame:
-    """Load the survey data into a pandas DataFrame using DuckDB.
+def load_responses_supabase() -> pd.DataFrame:
+    """
+    Load the multi‑year survey data from a Supabase table, fetching rows
+    in batches to avoid size limits.
 
-    The function reads the CSV via DuckDB’s `read_csv_auto` and creates a
-    table named `responses` with selected columns.  It then standardises
-    several country names and converts numeric columns to floats.  Finally
-    it returns the entire table as a pandas DataFrame.
-
-    Args:
-        csv_path: Path to the Stack Overflow survey CSV.
+    Uses credentials from Streamlit secrets or environment variables and
+    pages through the table `stackoverflow_data_cleaned_2025` in chunks.
 
     Returns:
-        A DataFrame containing cleaned survey responses.
+        A DataFrame with the cleaned survey responses (numeric columns cast).
     """
-    con = duckdb.connect()
-    # Build the SQL for reading and renaming columns
-    con.execute(
-        f"""
-        CREATE OR REPLACE TABLE responses AS
-        SELECT
-            ResponseId AS response_id,
-            EdLevel AS ed_level,
-            Country AS country,
-            DevType AS role,
-            WorkExp AS work_exp,
-            ConvertedCompYearly AS comp,
-            LanguageHaveWorkedWith AS language_have,
-            LanguageWantToWorkWith AS language_want,
-            DatabaseHaveWorkedWith AS database_have,
-            DatabaseWantToWorkWith AS database_want,
-            PlatformHaveWorkedWith AS platform_have,
-            PlatformWantToWorkWith AS platform_want,
-            WebframeHaveWorkedWith AS webframe_have,
-            WebframeWantToWorkWith AS webframe_want,
-            DevEnvsHaveWorkedWith AS devenvs_have,
-            DevEnvsWantToWorkWith AS devenvs_want,
-            JobSat AS job_sat
-        FROM read_csv_auto('{csv_path}', AUTO_DETECT=TRUE, IGNORE_ERRORS=TRUE);
-        """
-    )
+    url = None
+    key = None
+    try:
+        url = st.secrets["supabase"]["url"]
+        key = st.secrets["supabase"]["key"]
+    except Exception:
+        url = os.environ.get("SUPABASE_URL")
+        key = os.environ.get("SUPABASE_ANON_KEY")
+    if not url or not key:
+        st.error("Supabase credentials are not configured. Please add them to `.streamlit/secrets.toml` or set environment variables SUPABASE_URL and SUPABASE_ANON_KEY.")
+        return pd.DataFrame()
 
-    # Standardise country names via SQL updates.  The replacements mirror
-    # those used in the exploratory notebook.  Two update statements are
-    # combined to avoid duplication.
-    con.execute(
-        """
-        UPDATE responses
-        SET country = CASE
-            WHEN country = 'United States of America' THEN 'United States'
-            WHEN country = 'United Kingdom of Great Britain and Northern Ireland' THEN 'United Kingdom'
-            WHEN country = 'Republic of Korea' THEN 'South Korea'
-            WHEN country = 'Republic of Moldova' THEN 'Moldova'
-            WHEN country IN ('Republic of North Macedonia', 'The former Yugoslav Republic of Macedonia') THEN 'North Macedonia'
-            WHEN country = 'Democratic People''s Republic of Korea' THEN 'North Korea'
-            WHEN country = 'Iran, Islamic Republic of...' THEN 'Iran'
-            ELSE country
-        END;
-        """
-    )
-    con.execute(
-        """
-        UPDATE responses
-        SET country = CASE
-            WHEN country = 'United Republic of Tanzania' THEN 'Tanzania'
-            WHEN country = 'Libyan Arab Jamahiriya' THEN 'Libya'
-            WHEN country = 'Lao People''s Democratic Republic' THEN 'Laos'
-            WHEN country = 'Congo, Republic of the...' THEN 'Republic of the Congo'
-            WHEN country = 'Russian Federation' THEN 'Russia'
-            WHEN country = 'Venezuela, Bolivarian Republic of...' THEN 'Venezuela'
-            WHEN country = 'Syrian Arab Republic' THEN 'Syria'
-            WHEN country = 'Côte d''Ivoire' THEN 'Ivory Coast'
-            WHEN country = 'Micronesia, Federated States of...' THEN 'Micronesia'
-            WHEN country = 'Hong Kong (S.A.R.)' THEN 'Hong Kong'
-            ELSE country
-        END;
-        """
-    )
+    client = create_client(url, key)
+    table_name = "stackoverflow_data_cleaned_2025"
+    batch_size = 1000
+    start = 0
+    all_records = []
 
-    # Pull the table into pandas for further processing
-    df = con.execute("SELECT * FROM responses").df()
+    try:
+        while True:
+            end = start + batch_size - 1
+            resp = client.table(table_name).select(
+                "*").range(start, end).execute()
+            # handle client errors
+            if getattr(resp, "error", None):
+                st.error(f"Error querying Supabase: {resp.error}")
+                return pd.DataFrame()
+            batch = resp.data or []
+            if not batch:
+                break
+            all_records.extend(batch)
+            # if fewer than batch_size rows returned, we reached the end
+            if len(batch) < batch_size:
+                break
+            start += batch_size
+    except Exception as exc:
+        st.error(f"Exception while fetching data from Supabase: {exc}")
+        return pd.DataFrame()
 
-    # Convert numeric columns to floats for consistency
-    df['comp'] = pd.to_numeric(df['comp'], errors='coerce')
-    df['work_exp'] = pd.to_numeric(df['work_exp'], errors='coerce')
-    df['job_sat'] = pd.to_numeric(df['job_sat'], errors='coerce')
-
+    df = pd.DataFrame(all_records)
+    # Convert numeric columns to floats to mirror the local DuckDB logic
+    for col in ["comp", "work_exp", "job_sat"]:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
     return df
 
 
@@ -271,6 +237,8 @@ SKILL_COLS = {
     "Cloud Platform": ("platform_have", "platform_want"),
     "Dev Environment": ("devenvs_have", "devenvs_want"),
 }
+
+
 def compute_skills_pct(
     df: pd.DataFrame,
     skill_type: str,
@@ -294,7 +262,7 @@ def compute_skills_pct(
     data = df.copy()
     if selected_roles:
         data = data[data["role"].isin(selected_roles)]
-    
+
     # drop na
     data[have_col] = data[have_col].replace("NA", pd.NA)
     data[want_col] = data[want_col].replace("NA", pd.NA)
@@ -321,17 +289,20 @@ def compute_skills_pct(
 
     # total respondents who mentioned each skill (in either column)
     total_counts = worked_counts.add(want_counts, fill_value=0)
-    
+
     # build table
     all_skills = sorted(set(worked_counts.index).union(set(want_counts.index)))
     out = pd.DataFrame({"skill": all_skills})
-    out["worked_pct"] = out["skill"].map(lambda k: 100.0 * worked_counts.get(k, 0) / denom)
-    out["want_pct"] = out["skill"].map(lambda k: 100.0 * want_counts.get(k, 0) / denom)
+    out["worked_pct"] = out["skill"].map(
+        lambda k: 100.0 * worked_counts.get(k, 0) / denom)
+    out["want_pct"] = out["skill"].map(
+        lambda k: 100.0 * want_counts.get(k, 0) / denom)
     out["count"] = out["skill"].map(lambda k: total_counts.get(k, 0))
 
     # sort by most mentioned, top 10
-    out = out.sort_values("count", ascending=False).head(10).reset_index(drop=True)
-    
+    out = out.sort_values("count", ascending=False).head(
+        10).reset_index(drop=True)
+
     return out
 
 
@@ -417,43 +388,61 @@ def create_box_chart(stats_df: pd.DataFrame, selected_roles: List[str]) -> alt.C
     # We'll draw segments for min->max and q1->q3, with a point for the median
     return (
         alt.layer(
-            # Whiskers
-            # alt.Chart(stats_df).mark_rule().encode(
-            #     y=alt.Y('role:N', title='Job Role', sort='-x'),
-            #     x='min_comp:Q',
-            #     x2='max_comp:Q'
-            # ),
             # Boxes (interquartile range)
             alt.Chart(stats_df).mark_bar(size=10).encode(
                 y=alt.Y('role:N', sort='-x'),
-                x='q1_comp:Q',
-                x2='q3_comp:Q',
+                x=alt.X(
+                    'q1_comp:Q',
+                    title='25th percentile',
+                    axis=alt.Axis(format=',.0f', labelFontSize=10,
+                                  titleFontSize=12)
+                ),
+                x2=alt.X2(
+                    'q3_comp:Q',
+                    title='75th percentile'
+                ),
+                # 'q3_comp:Q',
                 color=alt.value('#FDBA74')  # '#94c3f4')
             ),
             # Median line
             alt.Chart(stats_df).mark_tick(color='black').encode(
                 y=alt.Y('role:N', sort='-x'),
-                x='median_comp:Q'
+                x=alt.X(
+                    'median_comp:Q',
+                    title='median',
+                    axis=alt.Axis(format=',.0f', labelFontSize=10,
+                                  titleFontSize=12)
+                )
             )
-        ).properties(height=920)  # , width=350)
+        ).properties(height=953)  # , width=350)
     )
 
 
 def create_satisfaction_bar_chart(sat_df: pd.DataFrame) -> alt.Chart:
-    """Create a bar chart for average job satisfaction by role."""
+    """Create a lollipop chart for average job satisfaction by role."""
     if sat_df.empty:
         return alt.Chart(pd.DataFrame(columns=['role', 'avg_sat'])).mark_bar()
-    return (
-        alt.Chart(sat_df)
-        .mark_bar(color="#00E096")
-        .encode(
-            x=alt.X('avg_sat:Q', title='Average Job Satisfaction'),
-            y=alt.Y('role:N', sort='-x', title='Job Role'),
-            # color=alt.Color('avg_sat:Q', scale=alt.Scale(scheme='greens')),
-            tooltip=['role', 'avg_sat']
-        )
-        .properties(height=420)
+
+    # Line (stem)
+    line = alt.Chart(sat_df).mark_rule(size=2, color='#B0B0B0').encode(
+        y=alt.Y('role:N', sort='-x', title='Job Role'),
+        x=alt.X('avg_sat:Q', title='Average Job Satisfaction'),
+        x2=alt.datum(0)
     )
+
+    # Circle (lollipop)
+    point = alt.Chart(sat_df).mark_circle(size=150).encode(
+        y=alt.Y('role:N', sort='-x'),
+        x=alt.X('avg_sat:Q'),
+        color=alt.Color('avg_sat:Q',
+                        scale=alt.Scale(scheme='greens'),
+                        legend=None),
+        tooltip=['role', alt.Tooltip(
+            'avg_sat:Q', format='.2f', title='Avg Satisfaction')]
+    )
+
+    return (line + point).properties(height=453)
+
 
 def create_skills_diverging_dot_chart(skills_df: pd.DataFrame, title: str) -> alt.Chart:
     """Create a diverging dot plot for worked with vs desired skills. """
@@ -461,21 +450,24 @@ def create_skills_diverging_dot_chart(skills_df: pd.DataFrame, title: str) -> al
         return alt.Chart(pd.DataFrame({"msg": ["No data"]})).mark_text().encode(text="msg:N")
 
     skills_df = skills_df.copy()
-    skills_df["skill"] = pd.Categorical(skills_df["skill"], categories=list(skills_df["skill"]), ordered=True)
+    skills_df["skill"] = pd.Categorical(
+        skills_df["skill"], categories=list(skills_df["skill"]), ordered=True)
 
-    base = alt.Chart(skills_df).properties(height=120 + 28 * len(skills_df), title=title)
+    base = alt.Chart(skills_df).properties(
+        height=120 + 28 * len(skills_df), title=title)
 
     base = base.transform_calculate(
         worked_label="format(datum.worked_pct, '.1f') + '%'",
         want_label="format(datum.want_pct, '.1f') + '%'"
     )
 
-    # placeholder colours for now 
+    # placeholder colours for now
     colour_worked = "#4F46E5"
     colour_want = "#A78BFA"
 
     # two-tone track
-    skills_df["midpoint"] = (skills_df["worked_pct"] + skills_df["want_pct"]) / 2
+    skills_df["midpoint"] = (skills_df["worked_pct"] +
+                             skills_df["want_pct"]) / 2
 
     track_work = base.mark_rule(strokeWidth=5, color=colour_worked, opacity=0.7).encode(
         y=alt.Y("skill:N", title=""),
@@ -489,12 +481,13 @@ def create_skills_diverging_dot_chart(skills_df: pd.DataFrame, title: str) -> al
         x2="want_pct:Q"
     )
 
-    # dots 
+    # dots
     dot_worked = base.mark_point(
         size=110, filled=True, color=colour_worked
     ).encode(
         y="skill:N",
-        x=alt.X("worked_pct:Q", scale=alt.Scale(domain=[0, 100]), title="Percentage"),
+        x=alt.X("worked_pct:Q", scale=alt.Scale(
+            domain=[0, 100]), title="Percentage"),
         tooltip=[
             alt.Tooltip("skill:N", title="Skill"),
             alt.Tooltip("worked_pct:Q", title="Worked With", format=".1f"),
@@ -502,7 +495,7 @@ def create_skills_diverging_dot_chart(skills_df: pd.DataFrame, title: str) -> al
     )
 
     dot_want = base.mark_point(
-        size=110, filled=True, color=colour_want 
+        size=110, filled=True, color=colour_want
     ).encode(
         y="skill:N",
         x=alt.X("want_pct:Q", scale=alt.Scale(domain=[0, 100])),
@@ -559,149 +552,16 @@ def create_skills_diverging_dot_chart(skills_df: pd.DataFrame, title: str) -> al
     return chart
 
 
-# def main() -> None:
-#     """Entry point for the Streamlit dashboard."""
-#     st.set_page_config(page_title="2025 Global Landscape", layout="wide")
-#     # st.title("2025 Global Landscape – One‑Year Dashboard")
+def render_one_year(active_tab="One-Year") -> None:
+    """Render the one‑year (2025) dashboard.
 
-#     # Load data
-#     if not os.path.isfile(CSV_PATH):
-#         st.error(
-#             f"CSV file not found at {CSV_PATH}. Please update CSV_PATH with the correct location.")
-#         return
-#     df = load_responses(CSV_PATH)
-
-#     # Sidebar – global filters
-#     st.sidebar.header("Filters")
-#     country_options = sorted(df['country'].dropna().unique())
-#     ed_options = sorted(df['ed_level'].dropna().unique())
-#     selected_countries = st.sidebar.multiselect(
-#         "Country", options=country_options, default=[])
-#     selected_ed_levels = st.sidebar.multiselect(
-#         "Education Level", options=ed_options, default=[])
-#     # Apply global filters
-#     filtered_df = apply_global_filters(
-#         df, selected_countries, selected_ed_levels)
-
-#     # Inform the user of the number of responses after filtering
-#     st.markdown(f"**Responses after filtering:** {len(filtered_df):,}")
-
-#     # Prepare distinct role list for per‑chart filters
-#     distinct_roles = sorted(filtered_df['role'].dropna().unique().tolist())
-
-#     # Layout: first row – 3 charts
-#     row1 = st.columns([2.5, 1.5, 1.3])
-
-#     # Chart 1: Salary & Experience by Role (scatter)
-#     with row1[0]:
-#         st.subheader("Salary and Experience by Role")
-#         st.caption(
-#             "Median compensation vs. average years of experience for each role")
-#         # Compute compensation stats for all roles (no role filter here) but restrict to salary range from global filter
-#         # Determine global salary limits for slider
-#         comp_nonnull = filtered_df['comp'].dropna()
-#         if comp_nonnull.empty:
-#             st.info("No compensation data available for the selected filters.")
-#         else:
-#             min_comp = float(comp_nonnull.min())
-#             max_comp = float(comp_nonnull.max())
-#             # Use the entire range by default
-#             comp_stats_all = compute_compensation_stats(
-#                 filtered_df,
-#                 selected_roles=[],
-#                 salary_range=(min_comp, max_comp)
-#             )
-#             scatter_chart = create_scatter_chart(comp_stats_all)
-#             st.altair_chart(scatter_chart, use_container_width=True)
-
-#     # Chart 2: Job Role Distribution (bar)
-#     with row1[1]:
-#         st.subheader("Job Role Distribution")
-#         st.caption(
-#             "Counts of respondents by role within the selected experience range")
-#         # Experience range slider
-#         exp_nonnull = filtered_df['work_exp'].dropna()
-#         if exp_nonnull.empty:
-#             exp_min, exp_max = 0.0, 0.0
-#         else:
-#             exp_min, exp_max = float(
-#                 exp_nonnull.min()), float(exp_nonnull.max())
-#         exp_range = st.slider(
-#             "Experience Range (years)",
-#             min_value=exp_min,
-#             max_value=exp_max,
-#             value=(exp_min, exp_max)
-#         )
-#         role_counts = compute_role_distribution(filtered_df, exp_range)
-#         bar_chart_roles = create_role_bar_chart(role_counts)
-#         st.altair_chart(bar_chart_roles, use_container_width=True)
-
-#     # Chart 3: Salary Distribution by Role (box/whisker)
-#     with row1[2]:
-#         st.subheader("Salary Distribution by Role")
-#         st.caption("Quartile and range statistics for selected roles")
-#         # Role selection for this chart (multi-select)
-#         selected_roles_salary = st.multiselect(
-#             "Select Roles (leave empty for all)",
-#             options=distinct_roles,
-#             default=[],
-#             help="Choose which roles to include in the salary distribution chart."
-#         )
-#         # Salary range slider specific to this chart
-#         comp_nonnull_chart = filtered_df['comp'].dropna()
-#         if comp_nonnull_chart.empty:
-#             st.info("No compensation data available to compute quartiles.")
-#         else:
-#             comp_min, comp_max = float(comp_nonnull_chart.min()), float(
-#                 comp_nonnull_chart.max())
-#             salary_range = st.slider(
-#                 "Compensation Range (USD)",
-#                 min_value=comp_min,
-#                 max_value=comp_max,
-#                 value=(comp_min, comp_max)
-#             )
-#             comp_stats = compute_compensation_stats(
-#                 filtered_df, selected_roles_salary, salary_range)
-#             if comp_stats.empty:
-#                 st.info("No data available for the selected roles and salary range.")
-#             else:
-#                 box_chart = create_box_chart(comp_stats, selected_roles_salary)
-#                 st.altair_chart(box_chart, use_container_width=True)
-
-#     # Layout: second row – 2 charts
-#     row2 = st.columns([2.5, 1.5])
-
-#     # Chart 4: Worked with vs Desired Skills – placeholder
-#     with row2[0]:
-#         st.subheader("Worked With vs Desired Skills")
-#         st.caption(
-#             "A placeholder for the skills comparison chart. Choose a skill type and role to explore.")
-#         # Skill type selection – currently unused but reserved for future implementation
-#         skill_types = ['Language', 'Database', 'Web Framework',
-#                        'Cloud Platform', 'Development Environment']
-#         _ = st.selectbox("Skill Type", options=skill_types, index=0)
-#         st.info("This area will display a comparison of skills respondents have used versus those they wish to work with. Implementation coming soon.")
-
-#     # Chart 5: Job Satisfaction by Role (bar)
-#     with row2[1]:
-#         st.subheader("Job Satisfaction by Role")
-#         st.caption("Average job satisfaction score per role")
-#         # Role selection for satisfaction chart (optional)
-#         selected_roles_sat = st.multiselect(
-#             "Select Roles (leave empty for all)",
-#             options=distinct_roles,
-#             default=[],
-#             key="satisfaction_roles"
-#         )
-#         sat_df = compute_job_satisfaction(filtered_df, selected_roles_sat)
-#         if sat_df.empty:
-#             st.info("No job satisfaction data available for the selected roles.")
-#         else:
-#             sat_chart = create_satisfaction_bar_chart(sat_df)
-#             st.altair_chart(sat_chart, use_container_width=True)
-def main() -> None:
-    """Entry point for the Streamlit dashboard (2025 Global Landscape)."""
-    st.set_page_config(page_title="2025 Global Landscape", layout="wide")
+    This function is intended to be called from a parent application that
+    handles page configuration.  It loads data from Supabase via
+    `load_responses_supabase()` and then draws the interactive charts.  If
+    Supabase returns no data an error message is shown and the UI is not
+    constructed.
+    """
+    # Do not call `st.set_page_config` here; the parent app will handle it.
 
     # ---------- page CSS: card spacing + (optional) sticky right column ----------
     # st.markdown("""
@@ -717,6 +577,9 @@ def main() -> None:
     #     .sticky-right {position: sticky; top: 1rem; background: var(--secondary-background-color);}
     #     </style>
     # """, unsafe_allow_html=True)
+    if active_tab != "One-Year":
+        return
+
     st.markdown("""
         <style>
         .sticky-right { position: sticky; top: 1rem; }
@@ -724,10 +587,10 @@ def main() -> None:
         """, unsafe_allow_html=True)
 
     # ---------- load ----------
-    if not os.path.isfile(CSV_PATH):
-        st.error(f"CSV file not found at {CSV_PATH}. Please update CSV_PATH.")
+    df = load_responses_supabase()
+    if df.empty:
+        st.error("No data returned from Supabase. Check table name and credentials.")
         return
-    df = load_responses(CSV_PATH)
 
     # ---------- sidebar (global filters applied to all tiles) ----------
     # Make sidebar narrower via injected CSS
@@ -763,9 +626,11 @@ def main() -> None:
     country_options = sorted(df['country'].dropna().unique())
     ed_options = sorted(df['ed_level'].dropna().unique())
     selected_countries = st.sidebar.multiselect(
-        "Country", options=country_options, default=[])
+        "Country", options=country_options, default=[], placeholder="All countries"
+    )
     selected_ed_levels = st.sidebar.multiselect(
-        "Education Level", options=ed_options, default=[])
+        "Education Level", options=ed_options, default=[], placeholder="All education levels"
+    )
 
     filtered_df = apply_global_filters(
         df, selected_countries, selected_ed_levels)
@@ -779,46 +644,6 @@ def main() -> None:
     left_col1, left_col2, right_col = st.columns([1.3, 1.1, 1.0], gap="large")
 
     # === RIGHT COLUMN (spans rows): Salary Distribution by Role ===
-    # with right_col:
-    #     with st.container():
-    #         st.markdown('<div class="tile sticky-right">',
-    #                     unsafe_allow_html=True)
-    #         # Streamlit layout: subheader left, filters right, chart below
-    #         sub_col, filter_col = st.columns([2, 1])
-    #         with sub_col:
-    #             st.subheader("Salary Distribution by Role")
-    #         with filter_col:
-    #             selected_roles_salary = st.multiselect(
-    #                 "",  # No label
-    #                 options=distinct_roles,
-    #                 default=[],
-    #                 key="salary_roles",
-    #                 label_visibility="collapsed"
-    #             )
-    #             comp_series = filtered_df['comp'].dropna()
-    #             if not comp_series.empty:
-    #                 comp_min, comp_max = float(
-    #                     comp_series.min()), float(comp_series.max())
-    #                 salary_range = st.slider(
-    #                     "Yearly Compensation Range (USD)",
-    #                     min_value=comp_min,
-    #                     max_value=comp_max,
-    #                     value=(comp_min, comp_max),
-    #                     key="salary_range"
-    #                 )
-    #         # Now show the chart below
-    #         if comp_series.empty:
-    #             st.info("No compensation data available.")
-    #         else:
-    #             comp_stats = compute_compensation_stats(
-    #                 filtered_df, selected_roles_salary, salary_range)
-    #             if comp_stats.empty:
-    #                 st.info("No data for chosen roles/range.")
-    #             else:
-    #                 box_chart = create_box_chart(
-    #                     comp_stats, selected_roles_salary)
-    #                 st.altair_chart(box_chart, use_container_width=True)
-    #         st.markdown('</div>', unsafe_allow_html=True)
     with right_col:
         # sticky container via CSS (optional)
         st.markdown("""
@@ -832,11 +657,15 @@ def main() -> None:
 
             sub_col, filter_col = st.columns([2, 1])
             with sub_col:
-                st.subheader("Salary Distribution by Role")
+                st.subheader("Salary Distribution by Role (USD)")
             with filter_col:
                 selected_roles_salary = st.multiselect(
-                    "", options=distinct_roles, default=[],
-                    key="salary_roles", label_visibility="collapsed"
+                    "",
+                    options=distinct_roles,
+                    default=[],
+                    key="salary_roles",
+                    label_visibility="collapsed",
+                    placeholder="Filter roles (optional)"
                 )
                 comp_series = filtered_df['comp'].dropna()
                 if not comp_series.empty:
@@ -880,7 +709,13 @@ def main() -> None:
                 comp_nonnull = filtered_df['comp'].dropna()
                 if not comp_nonnull.empty:
                     roles_scatter = st.multiselect(
-                        "", distinct_roles, default=[], key="scatter_roles", label_visibility="collapsed")
+                        "",
+                        distinct_roles,
+                        default=[],
+                        key="scatter_roles",
+                        label_visibility="collapsed",
+                        placeholder="Filter roles (optional)"
+                    )
                     cmin, cmax = float(comp_nonnull.min()), float(
                         comp_nonnull.max())
                     srange = st.slider("Yearly Compensation Range (USD)", min_value=cmin, max_value=cmax, value=(
@@ -942,15 +777,23 @@ def main() -> None:
                 # keep your existing controls
                 skills_type = st.selectbox(
                     "",
-                    ['Language', 'Database', 'Web Framework', 'Cloud Platform', 'Dev Environment'],
-                    index=0, key="skills_type", label_visibility="collapsed"
+                    ['Language', 'Database', 'Web Framework',
+                        'Cloud Platform', 'Dev Environment'],
+                    index=None,
+                    placeholder="Choose a skill category",
+                    key="skills_type",
+                    label_visibility="collapsed"
                 )
+                if skills_type is None:
+                    skills_type = 'Language'  # fallback default
+
                 skills_roles = st.multiselect(
                     "",
                     options=distinct_roles,
                     default=[],
                     key="skills_roles",
-                    label_visibility="collapsed"
+                    label_visibility="collapsed",
+                    placeholder="Filter roles (optional)"
                 )
 
             # build the table from the globally filtered df
@@ -964,7 +807,8 @@ def main() -> None:
                 st.info("No data for the selected filters.")
             else:
                 chart_title = f"{skills_type}: Worked With vs Want To Work With"
-                st.altair_chart(create_skills_diverging_dot_chart(skills_df, chart_title), use_container_width=True)
+                st.altair_chart(create_skills_diverging_dot_chart(
+                    skills_df, chart_title), use_container_width=True)
 
             st.markdown('</div>', unsafe_allow_html=True)
 
@@ -981,10 +825,15 @@ def main() -> None:
             with sub_col:
                 st.subheader("Job Satisfaction by Role")
             with filter_col:
-                roles_sat = st.multiselect("", options=distinct_roles, default=[
-                ], key="sat_roles", label_visibility="collapsed")
-            sat_df = compute_job_satisfaction(
-                filtered_df, roles_sat if 'roles_sat' in locals() else [])
+                roles_sat = st.multiselect(
+                    "",
+                    options=distinct_roles,
+                    default=[],
+                    key="sat_roles",
+                    label_visibility="collapsed",
+                    placeholder="Filter roles (optional)"
+                )
+            sat_df = compute_job_satisfaction(filtered_df, roles_sat)
             if sat_df.empty:
                 st.info("No job satisfaction data for current selection.")
             else:
@@ -994,4 +843,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # When run directly, render the one‑year dashboard.  A page configuration
+    # will be set by Streamlit automatically for single page apps.
+    render_one_year(active_tab="One-Year")
