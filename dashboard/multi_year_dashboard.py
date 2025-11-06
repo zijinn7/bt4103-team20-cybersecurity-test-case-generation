@@ -89,7 +89,7 @@ def load_responses_supabase() -> pd.DataFrame:
         return pd.DataFrame()
     client = create_client(url, key)
     table_name = "stackoverflow_data_cleaned_multi_year_exploded"
-    batch_size = 300  # Reduced batch size
+    batch_size = 500  # Reduced batch size
     start = 0
     all_records = []
 

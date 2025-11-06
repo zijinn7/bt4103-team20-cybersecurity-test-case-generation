@@ -30,31 +30,62 @@ def main() -> None:
     # Streamlit UI is created.
     st.set_page_config(page_title="Stack Overflow Dashboards", layout="wide")
 
-    # Make fonts bigger + style custom tabs
+    # Styles: same font size for both tabs, fixed width, clear highlight for active
     st.markdown(
         """
         <style>
-        /* Remove column padding for seamless tabs */
+        /* Remove column padding for seamless tab bar */
         div[data-testid="column"] { padding: 0 !important; }
-        
-        /* Base button style */
+
+        /* Inactive tab (button styled as text with border) */
         div.stButton > button {
-            width: 100%;
-            border-radius: 8px 8px 0 0;
-            border: 2px solid rgba(0,0,0,0.1);
-            border-bottom: 3px solid transparent;
-            padding: 0.8rem 1.5rem;
-            font-size: 2.0rem;
-            font-weight: 500;
-            background: rgba(240, 242, 246, 0.5);
-            color: rgba(49, 51, 63, 0.6);
-            transition: all 0.2s ease;
-            margin: 0 0.25rem;
+            background: transparent !important;
+            border: 0px solid #E5E7EB !important;
+            border-bottom: 3px solid transparent !important;
+            border-radius: 10px 10px 0 0 !important;
+            padding: 0.6rem 1rem !important;
+            font-size: 2.0rem !important;     /* unified size */
+            font-weight: 500 !important;
+            
+            box-shadow: none !important;
+            margin: 0 0.25rem !important;
+            width: 500px !important;          /* fixed, wide */
+            text-align: center !important;
+        }
+        /* Ensure inner label matches size (Streamlit may wrap text inside span/p) */
+        div.stButton > button p,
+        div.stButton > button span,
+        div.stButton > button div {
+            font-size: 2.0rem !important;     /* unified size */
+            line-height: 1.2 !important;
         }
         div.stButton > button:hover {
-            background: rgba(255, 255, 255, 0.9);
-            color: rgba(49, 51, 63, 0.9);
-            border-bottom-color: #884DFF;
+            background: rgba(255,255,255,0.6) !important;
+            color: #5B21B6 !important;
+            text-decoration: underline;
+        }
+
+        /* Active tab (static element) */
+        .active-tab {
+            display: inline-block;
+            padding: 0.6rem 1rem;
+            font-size: 2.0rem;                /* same size as inactive */
+            font-weight: 700;                  /* bold when active */
+            color: #5B21B6;
+            background: #F5F3FF;               /* light highlight */
+            border: 0px solid #C4B5FD;
+            border-bottom: 4px solid #7C3AED;
+            border-radius: 10px 10px 0 0;
+            margin: 0 0.25rem;
+            width: 500px;                      /* fixed, wide */
+            text-align: center;
+            box-shadow: 0 2px 6px rgba(124, 58, 237, 0.08);
+        }
+
+        /* Separator under tab bar */
+        .tabbar-separator {
+            border-bottom: 2px solid rgba(0,0,0,0.08);
+            margin-bottom: 1rem;
         }
         </style>
         """,
@@ -65,39 +96,28 @@ def main() -> None:
     if "choice" not in st.session_state:
         st.session_state["choice"] = "One-Year"
 
-    # Top navigation
-    nav_col1, nav_col2, nav_spacer = st.columns([1.2, 1.2, 7])
+    # --- Tab-like navigation (text with borders) ---
+    nav_col1, nav_col2, nav_spacer = st.columns([3, 3, 5])
 
     with nav_col1:
         if st.session_state["choice"] == "One-Year":
-            st.markdown("""
-                <div style='background: white; border: 2px solid #884DFF; border-bottom: 3px solid #884DFF; 
-                            border-radius: 8px 8px 0 0; padding: 0.8rem 1.5rem; text-align: center; 
-                            font-size: 1.1rem; font-weight: 600; color: #884DFF; margin: 0 0.25rem;'>
-                     One-Year Dashboard
-                </div>
-            """, unsafe_allow_html=True)
+            st.markdown(
+                "<div class='active-tab'>2025 Global Landscape</div>", unsafe_allow_html=True)
         else:
-            if st.button("One-Year Dashboard", key="btn_one", use_container_width=True):
+            if st.button("2025 Global Landscape", key="btn_one", use_container_width=False):
                 st.session_state["choice"] = "One-Year"
                 st.rerun()
 
     with nav_col2:
         if st.session_state["choice"] == "Multi-Year":
-            st.markdown("""
-                <div style='background: white; border: 2px solid #884DFF; border-bottom: 3px solid #884DFF; 
-                            border-radius: 8px 8px 0 0; padding: 0.8rem 1.5rem; text-align: center; 
-                            font-size: 1.1rem; font-weight: 600; color: #884DFF; margin: 0 0.25rem;'>
-                     Multi-Year Trends
-                </div>
-            """, unsafe_allow_html=True)
+            st.markdown(
+                "<div class='active-tab'>Multi-Year Trends</div>", unsafe_allow_html=True)
         else:
-            if st.button("Multi-Year Trends", key="btn_multi", use_container_width=True):
+            if st.button("Multi-Year Trends", key="btn_multi", use_container_width=False):
                 st.session_state["choice"] = "Multi-Year"
                 st.rerun()
 
-    st.markdown("<div style='border-bottom: 2px solid rgba(0,0,0,0.1); margin-bottom: 1.5rem;'></div>",
-                unsafe_allow_html=True)
+    st.markdown("<div class='tabbar-separator'></div>", unsafe_allow_html=True)
 
     # Render dashboard
     choice = st.session_state["choice"]
