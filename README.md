@@ -80,6 +80,7 @@ Multi‑Year (2020–2025):
 - Skills Desired (line)
 - Median Salary Trend (IQR box + median)
 - Job Satisfaction Over Time (heatmap)
+- Methods of Learning Coding (pie chart)
 
 ## Performance tips
 

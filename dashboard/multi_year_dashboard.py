@@ -32,10 +32,10 @@ loading function with a BigQuery or Snowflake reader without altering
 the chart logic.
 
 Usage:
-    streamlit run multi_year_dashboard_duckdb.py
+    streamlit run multi_year_dashboard.py
 
 Dependencies:
-    streamlit, pandas, numpy, duckdb, altair
+    streamlit, pandas, numpy, altair
 
 Notes:
     • The CSV path can be changed via the `CSV_PATH` constant.  Ensure the
@@ -88,7 +88,7 @@ def load_responses_supabase() -> pd.DataFrame:
         st.error("Supabase credentials are not configured. Please add them to `.streamlit/secrets.toml` or set environment variables SUPABASE_URL and SUPABASE_ANON_KEY.")
         return pd.DataFrame()
     client = create_client(url, key)
-    table_name = "stackoverflow_data_cleaned_multi_year_exploded"
+    table_name = "stackoverflow_data_cleaned_multi_year_exploded_new"
     batch_size = 500  # Reduced batch size
     start = 0
     all_records = []
@@ -884,12 +884,12 @@ def render_multi_year(active_tab="Multi-Year") -> None:
 
             st.markdown('</div>', unsafe_allow_html=True)
 
-        # # (C) Learning Methods (placeholder)
-        # with st.container(border=True):
-        #     st.markdown('<div class="tile">', unsafe_allow_html=True)
-        #     st.subheader("Learning Methods Used")
-        #     st.info("This will render a pie chart of learning methods.")
-        #     st.markdown('</div>', unsafe_allow_html=True)
+        # (C) Learning Methods (placeholder)
+        with st.container(border=True):
+            st.markdown('<div class="tile">', unsafe_allow_html=True)
+            st.subheader("Learning Methods Used")
+            st.info("This will render a pie chart of learning methods.")
+            st.markdown('</div>', unsafe_allow_html=True)
 
 
 if __name__ == "__main__":
