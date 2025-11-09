@@ -57,24 +57,33 @@ import altair as alt
 # Supabase integration
 # ---------------------------------------------------------------------------
 
+# Only fetch columns actually needed by the dashboard.
+REQUIRED_COLUMNS = [
+    "id",
+    "year",
+    "country",
+    "ed_level",
+    "role",
+    "comp",
+    "work_exp",
+    "job_sat",
+    # skills worked with
+    "language_have", "database_have", "platform_have", "webframe_have",
+    # skills desired
+    "language_want", "database_want", "platform_want", "webframe_want",
+    "learn_code"
+]
+
 
 @st.cache_data(show_spinner=False)
-def load_responses_supabase() -> pd.DataFrame:
+def load_responses_supabase(max_rows: int | None = None) -> pd.DataFrame:
     """
-    Load the multi‑year survey data from a Supabase table.
+    Load the multi‑year survey data from Supabase.
 
-    This function creates a Supabase client using credentials stored in
-    Streamlit's `secrets` mechanism and fetches all rows from the table
-    `stackoverflow_data_cleaned_multi_year`.  It then constructs a pandas
-    DataFrame and converts numeric columns to floats.  The `secrets` file
-    should define:
-
-        [supabase]
-        url = "https://<project>.supabase.co"
-        key = "<anon or service key>"
-
-    Returns:
-        A DataFrame with the cleaned survey responses.
+    Strategy:
+      1. Attempt keyset pagination only if 'id' looks numeric.
+      2. Otherwise use offset pagination with projected columns.
+      3. Auto‑detect server hard limit (often 1000) and adapt batch size.
     """
     url = None
     key = None
@@ -85,40 +94,116 @@ def load_responses_supabase() -> pd.DataFrame:
         url = os.environ.get("SUPABASE_URL")
         key = os.environ.get("SUPABASE_ANON_KEY")
     if not url or not key:
-        st.error("Supabase credentials are not configured. Please add them to `.streamlit/secrets.toml` or set environment variables SUPABASE_URL and SUPABASE_ANON_KEY.")
+        st.error(
+            "Supabase credentials are not configured. Set secrets or environment variables.")
         return pd.DataFrame()
+
     client = create_client(url, key)
     table_name = "stackoverflow_data_cleaned_multi_year_exploded_new"
-    batch_size = 500  # Reduced batch size
-    start = 0
-    all_records = []
+    requested_batch_size = int(os.environ.get("SUPABASE_PAGE_SIZE", "2000"))
+    cols = ",".join(REQUIRED_COLUMNS)
+
+    # First probe: get a small sample to infer id characteristics.
+    try:
+        probe = client.table(table_name).select(
+            "id").order("id").limit(5).execute()
+    except Exception as exc:
+        st.error(f"Probe query failed: {exc}")
+        return pd.DataFrame()
+    if getattr(probe, "error", None):
+        st.error(f"Probe error: {probe.error}")
+        return pd.DataFrame()
+
+    sample_ids = [r["id"] for r in (probe.data or []) if "id" in r]
+
+    def is_numeric(x):
+        try:
+            int(x)
+            return True
+        except Exception:
+            return False
+    numeric_id = all(is_numeric(v) for v in sample_ids) and len(sample_ids) > 0
+
+    all_records: list[dict] = []
+    batch_size = requested_batch_size
+    # Supabase/PostgREST may cap at 1000; we detect if we always get exactly 1000 when requesting >1000.
+    hard_cap_detected = False
 
     try:
-        while True:
-            end = start + batch_size - 1
-            resp = client.table(table_name).select(
-                "*").range(start, end).execute()
-            # handle client errors
-            if getattr(resp, "error", None):
-                st.error(f"Error querying Supabase: {resp.error}")
-                return pd.DataFrame()
-            batch = resp.data or []
-            if not batch:
-                break
-            all_records.extend(batch)
-            # if fewer than batch_size rows returned, we reached the end
-            if len(batch) < batch_size:
-                break
-            start += batch_size
+        if numeric_id:
+            # Keyset pagination
+            last_id = None
+            while True:
+                q = (
+                    client.table(table_name)
+                    .select(cols)
+                    .order("id")
+                    .limit(batch_size)
+                )
+                if last_id is not None:
+                    q = q.gt("id", last_id)
+                resp = q.execute()
+                if getattr(resp, "error", None):
+                    st.error(f"Error querying Supabase: {resp.error}")
+                    return pd.DataFrame()
+                batch = resp.data or []
+                if not batch:
+                    break
+                all_records.extend(batch)
+                last_id = batch[-1]["id"]  # use last in ordered batch
+                # Detect cap
+                if len(batch) == 1000 and batch_size > 1000 and not hard_cap_detected:
+                    batch_size = 1000
+                    hard_cap_detected = True
+                if len(batch) < batch_size:
+                    break
+                if max_rows and len(all_records) >= max_rows:
+                    break
+        else:
+            # Offset pagination
+            start = 0
+            while True:
+                end = start + batch_size - 1
+                resp = (
+                    client.table(table_name)
+                    .select(cols)
+                    .order("id")
+                    .range(start, end)
+                    .execute()
+                )
+                if getattr(resp, "error", None):
+                    st.error(f"Error querying Supabase: {resp.error}")
+                    return pd.DataFrame()
+                batch = resp.data or []
+                if not batch:
+                    break
+                all_records.extend(batch)
+                # Detect cap
+                if len(batch) == 1000 and batch_size > 1000 and not hard_cap_detected:
+                    batch_size = 1000
+                    hard_cap_detected = True
+                if len(batch) < batch_size:
+                    break
+                start += batch_size
+                if max_rows and len(all_records) >= max_rows:
+                    break
     except Exception as exc:
         st.error(f"Exception while fetching data from Supabase: {exc}")
         return pd.DataFrame()
 
+    if max_rows and len(all_records) > max_rows:
+        all_records = all_records[:max_rows]
+
     df = pd.DataFrame(all_records)
-    # Convert numeric columns to floats to mirror the local DuckDB logic
-    for col in ["comp", "work_exp", "job_sat"]:
+
+    for col in ["comp", "work_exp", "job_sat", "year", "id"]:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    # Simple diagnostics (shown once due to caching)
+    st.caption(
+        f"Loaded {len(df):,} rows (numeric_id={numeric_id}, batch_size={batch_size}, hard_cap_detected={hard_cap_detected})."
+    )
     return df
 
 
