@@ -199,13 +199,12 @@ def load_responses_supabase(max_rows: int | None = None) -> pd.DataFrame:
     for col in ["comp", "work_exp", "job_sat", "year", "id"]:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
-
-    # Simple diagnostics (shown once due to caching)
-    st.caption(
-        f"Loaded {len(df):,} rows (numeric_id={numeric_id}, batch_size={batch_size}, hard_cap_detected={hard_cap_detected})."
-    )
+            
     return df
 
+# ---------------------------------------------------------------------------
+# Global filters
+# ---------------------------------------------------------------------------
 
 def apply_global_filters(
     df: pd.DataFrame,
@@ -236,6 +235,9 @@ def apply_global_filters(
         filtered = filtered[filtered['role'].isin(selected_roles)]
     return filtered
 
+# ---------------------------------------------------------------------------
+# Helper functions 
+# ---------------------------------------------------------------------------
 
 def compute_compensation_stats(
     df: pd.DataFrame,
@@ -286,7 +288,6 @@ def compute_compensation_stats(
 
     return stats
 
-
 def compute_role_counts(
     df: pd.DataFrame,
     salary_range: tuple[float, float],
@@ -317,7 +318,6 @@ def compute_role_counts(
     )
 
     return role_counts
-
 
 def compute_job_satisfaction(
     df: pd.DataFrame,
@@ -355,7 +355,6 @@ def compute_job_satisfaction(
 
     return job_sat
 
-
 def explode_skills(df: pd.DataFrame, skill_col: str, year_col: str = "year") -> pd.DataFrame:
     """
     Helper: turn a semicolon-separated skill column into one-row-per-skill.
@@ -372,7 +371,6 @@ def explode_skills(df: pd.DataFrame, skill_col: str, year_col: str = "year") -> 
 
     return tmp
 
-
 SKILL_HAVE_COLS = {
     "Language": "language_have",
     "Database": "database_have",
@@ -385,7 +383,6 @@ SKILL_WANT_COLS = {
     "Platform": "platform_want",
     "Web Framework": "webframe_want",
 }
-
 
 def compute_skill_counts(
     df: pd.DataFrame,
@@ -426,6 +423,71 @@ def compute_skill_counts(
 
     return skill_count
 
+def compute_learning_method_counts(
+    df: pd.DataFrame,
+    salary_range: tuple[float, float],
+    learn_col: str = "learn_code",
+    year_col: str = "year",
+    top_n: int = 8,          # keep N biggest methods
+    min_share: float = 0.02  # bucket anything < 2% into "Other"
+) -> pd.DataFrame:
+    """
+    Explode a semicolon-separated 'learn_code' column and count each method.
+    Returns columns: method, count, pct, pct_label.
+    Small categories are grouped into 'Other' for readability.
+    """
+    if learn_col not in df.columns:
+        return pd.DataFrame(columns=["method", "count", "pct", "pct_label"])
+    
+    # salary filter
+    work = df[
+        df["comp"].notna()
+        & (df["comp"] >= salary_range[0])
+        & (df["comp"] <= salary_range[1])
+    ].copy()
+
+    if work.empty:
+        return pd.DataFrame(columns=["method", "count", "pct", "pct_label"])
+
+    # reuse explode_skills
+    exploded = explode_skills(df, skill_col=learn_col, year_col="year")  # year_col used only to drop NaN rows
+    if exploded.empty:
+        return pd.DataFrame(columns=["method", "count", "pct", "pct_label"])
+
+    counts = (
+        exploded.groupby(learn_col).size().reset_index(name="count")
+        .rename(columns={learn_col: "method"})
+        .sort_values("count", ascending=False)
+    )
+
+    total = counts["count"].sum()
+    counts["pct"] = counts["count"] / total
+    
+    # keep top_n OR >= min_share; else others
+    keep_mask = counts.index < top_n
+    share_mask = counts["pct"] >= min_share
+    keep = counts[keep_mask | share_mask]
+    other = counts[~(keep_mask | share_mask)]
+
+    if not other.empty:
+        other_row = pd.DataFrame([{
+            "method": "Other",
+            "count": int(other["count"].sum()),
+            "pct": other["pct"].sum()
+        }])
+        counts_simplified = (
+            pd.concat([keep, other_row], ignore_index=True)
+            .sort_values("count", ascending=False)
+        )
+    else:
+        counts_simplified = keep
+
+    counts_simplified["pct_label"] = (counts_simplified["pct"] * 100).round(0).astype(int).astype(str) + "%"
+    return counts_simplified.reset_index(drop=True)
+
+# ---------------------------------------------------------------------------
+# Create charts 
+# ---------------------------------------------------------------------------
 
 def create_yearly_box_chart(stats_df: pd.DataFrame, year_col: str = "year") -> alt.Chart:
     """
@@ -460,11 +522,10 @@ def create_yearly_box_chart(stats_df: pd.DataFrame, year_col: str = "year") -> a
         iqr,
         median,
     ).properties(
-        height=400
+        height=220
     )
 
     return chart
-
 
 def create_job_role_line_chart(
     counts_df: pd.DataFrame,
@@ -497,8 +558,7 @@ def create_job_role_line_chart(
     # you can add points if you like
     points = base.mark_circle(size=45)
 
-    return (line + points).properties(height=320)
-
+    return (line + points).properties(height=440)
 
 def create_job_sat_heatmap(
     sat_df: pd.DataFrame,
@@ -532,11 +592,10 @@ def create_job_sat_heatmap(
                 alt.Tooltip("count:Q", title="# responses"),
             ],
         )
-        .properties(height=240)
+        .properties(height=200)
     )
 
     return chart
-
 
 def create_skill_line_chart(skills_df: pd.DataFrame) -> alt.Chart:
     if skills_df.empty:
@@ -558,8 +617,42 @@ def create_skill_line_chart(skills_df: pd.DataFrame) -> alt.Chart:
     lines = base.mark_line(interpolate="monotone", strokeWidth=3)
     points = base.mark_circle(size=40)
 
-    return (lines + points).properties(height=320)
+    return (lines + points).properties(height=420)
 
+def create_learning_methods_pie(counts_df: pd.DataFrame, label_min_share: float = 0.0) -> alt.Chart:
+    """
+    Pie chart: slices by method, labels show %.
+    """
+    if counts_df.empty:
+        return alt.Chart(pd.DataFrame({"msg": ["No learning-method data"]})).mark_text().encode(text="msg")
+
+    base = alt.Chart(counts_df)
+
+    pie = base.mark_arc(outerRadius=120, innerRadius=55).encode(
+        theta=alt.Theta("count:Q", stack=True),
+        color=alt.Color("method:N", title="Learning Method", scale=alt.Scale(scheme="tableau20")),
+        tooltip=[
+            alt.Tooltip("method:N", title="Method"),
+            alt.Tooltip("count:Q", title="Count", format=","),
+            alt.Tooltip("pct:Q", title="Share", format=".1%")
+        ]
+    )
+
+    # only label slices with >= label_min_share to avoid clutter
+    labels = base.transform_filter(
+        alt.datum.pct >= label_min_share
+    ).mark_text(radius=140, size=12).encode(
+        theta=alt.Theta("count:Q", stack=True),
+        text=alt.Text("pct_label:N"),
+        color=alt.value("#333")
+    )
+
+
+    return (pie + labels).properties(height=250)
+
+# ---------------------------------------------------------------------------
+# Render dashboard
+# ---------------------------------------------------------------------------
 
 def render_multi_year(active_tab="Multi-Year") -> None:
     """Entry point for the Streamlit dashboard (Multi-Year Trends)."""
@@ -969,12 +1062,47 @@ def render_multi_year(active_tab="Multi-Year") -> None:
 
             st.markdown('</div>', unsafe_allow_html=True)
 
-        # (C) Learning Methods (placeholder)
+        # (C) Learning Methods 
         with st.container(border=True):
             st.markdown('<div class="tile">', unsafe_allow_html=True)
-            st.subheader("Learning Methods Used")
-            st.info("This will render a pie chart of learning methods.")
+
+            sub_col, filter_col = st.columns([2, 1])
+            with sub_col:
+                st.subheader("Learning Methods Used")
+            with filter_col:
+                comp_series = filtered_df["comp"].dropna()
+                if not comp_series.empty:
+                    comp_min, comp_max = float(comp_series.min()), float(comp_series.max())
+                    salary_range_lm = st.slider(
+                        "Yearly Compensation Range (USD)",
+                        min_value=comp_min,
+                        max_value=comp_max,
+                        value=(comp_min, comp_max),
+                        key="salary_range_learning_methods",
+                    )
+                else:
+                    salary_range_lm = (0.0, 0.0)
+
+            if comp_series.empty:
+                st.info("No compensation data available.")
+            else:
+                lm_counts = compute_learning_method_counts(
+                    filtered_df,
+                    salary_range=salary_range_lm,
+                    learn_col="learn_code",
+                    year_col="year",
+                    top_n=8,
+                    min_share=None,
+                )
+
+                if lm_counts.empty:
+                    st.info("No learning-method data for current filters.")
+                else:
+                    chart = create_learning_methods_pie(lm_counts, label_min_share=0.0)
+                    st.altair_chart(chart, use_container_width=True)
+
             st.markdown('</div>', unsafe_allow_html=True)
+
 
 
 if __name__ == "__main__":
