@@ -806,7 +806,7 @@ def render_one_year(active_tab="One-Year") -> None:
             if skills_df.empty:
                 st.info("No data for the selected filters.")
             else:
-                chart_title = f"{skills_type}: Worked With vs Want To Work With"
+                chart_title = f"{skills_type}: Want To Work With vs Worked With"
                 st.altair_chart(create_skills_diverging_dot_chart(
                     skills_df, chart_title), use_container_width=True)
 
