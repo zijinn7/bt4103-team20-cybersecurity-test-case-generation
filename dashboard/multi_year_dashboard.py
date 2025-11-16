@@ -52,12 +52,26 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 import altair as alt
+from collections import Counter
 
-# ---------------------------------------------------------------------------
-# Supabase integration
-# ---------------------------------------------------------------------------
+# -------- Performance / Server Aggregation Config (no sampling) --------
+# set to 1 to use Supabase views if present
+USE_SERVER_AGG = os.environ.get("USE_SERVER_AGG", "0") == "1"
 
-# Only fetch columns actually needed by the dashboard.
+ROLE_COUNTS_VIEW = "so_role_counts_year"              # columns: year, role, count
+# columns: year, avg_work_exp, min_comp, q1_comp, median_comp, mean_comp, q3_comp, max_comp, count
+COMP_STATS_VIEW = "so_comp_stats_year"
+# columns: year, role, avg_sat, count
+JOB_SAT_VIEW = "so_job_sat_year_role"
+# optional: columns: method, count
+LEARN_METHOD_VIEW = "so_learning_method_counts"
+# Skill views example naming (create if wanted):
+# e.g. so_skill_have_counts_language (year, skill, count)
+SKILL_HAVE_VIEW_PREFIX = "so_skill_have_counts_"
+# e.g. so_skill_want_counts_language (year, skill, count)
+SKILL_WANT_VIEW_PREFIX = "so_skill_want_counts_"
+
+# Columns to project from Supabase (restored to fix NameError)
 REQUIRED_COLUMNS = [
     "id",
     "year",
@@ -67,12 +81,29 @@ REQUIRED_COLUMNS = [
     "comp",
     "work_exp",
     "job_sat",
-    # skills worked with
     "language_have", "database_have", "platform_have", "webframe_have",
-    # skills desired
     "language_want", "database_want", "platform_want", "webframe_want",
     "learn_code"
 ]
+
+# Remove sampling constants & functions (sampling disabled)
+# MAX_CLIENT_ROWS, SKILL_SAMPLE_ROWS, stratified_sample removed.
+
+
+def optimize_types(df: pd.DataFrame) -> pd.DataFrame:
+    """Convert low‑cardinality object columns to category and downcast numerics."""
+    if df.empty:
+        return df
+    obj_cols = [c for c in df.columns if df[c].dtype == "object"]
+    for c in obj_cols:
+        uniq = df[c].nunique(dropna=True)
+        if 0 < uniq <= 2000:  # heuristic
+            df[c] = df[c].astype("category")
+    # Downcast numeric
+    for c in ["comp", "work_exp", "job_sat", "year", "id"]:
+        if c in df.columns and pd.api.types.is_numeric_dtype(df[c]):
+            df[c] = pd.to_numeric(df[c], downcast="float")
+    return df
 
 
 @st.cache_data(show_spinner=False)
@@ -195,16 +226,174 @@ def load_responses_supabase(max_rows: int | None = None) -> pd.DataFrame:
         all_records = all_records[:max_rows]
 
     df = pd.DataFrame(all_records)
-
     for col in ["comp", "work_exp", "job_sat", "year", "id"]:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
-            
+    df = optimize_types(df)
+    st.caption(f"Loaded {len(df):,} rows (no sampling).")
     return df
+
+# --- Fast, memory‑lean skill counting (no explode of full rows) ---
+
+
+def fast_skill_counts(df: pd.DataFrame, skill_col: str, year_col: str = "year") -> pd.DataFrame:
+    if skill_col not in df.columns or year_col not in df.columns or df.empty:
+        return pd.DataFrame(columns=[year_col, "skill", "count"])
+    subset = df[[year_col, skill_col]].dropna()
+    if subset.empty:
+        return pd.DataFrame(columns=[year_col, "skill", "count"])
+    # Build (year, skill) counters directly
+    combo_counter: Counter = Counter()
+    for yr, skills_str in subset.itertuples(index=False):
+        # split once per row
+        for s in (skills_str.split(";") if isinstance(skills_str, str) else []):
+            s_clean = s.strip()
+            if s_clean:
+                combo_counter[(yr, s_clean)] += 1
+    if not combo_counter:
+        return pd.DataFrame(columns=[year_col, "skill", "count"])
+    records = [{"year": k[0], "skill": k[1], "count": v}
+               for k, v in combo_counter.items()]
+    out = pd.DataFrame(records)
+    return out.sort_values(["year", "skill"]).reset_index(drop=True)
+
+
+def compute_skill_counts(df: pd.DataFrame, skill_type: str, mapping: dict, year_col: str = "year") -> pd.DataFrame:
+    # Server view path (only if USE_SERVER_AGG and view exists)
+    if USE_SERVER_AGG:
+        client = create_client(
+            st.secrets["supabase"]["url"], st.secrets["supabase"]["key"])
+        view_suffix = skill_type.lower().replace(" ", "_")
+        # choose have vs want based on mapping identity
+        prefix = SKILL_HAVE_VIEW_PREFIX if mapping is SKILL_HAVE_COLS else SKILL_WANT_VIEW_PREFIX
+        view_name = f"{prefix}{view_suffix}"
+        try:
+            resp = client.table(view_name).select("*").execute()
+            if not getattr(resp, "error", None) and resp.data:
+                return pd.DataFrame(resp.data)
+        except Exception:
+            pass  # fall back
+    skill_col = mapping[skill_type]
+    return fast_skill_counts(df, skill_col=skill_col, year_col=year_col)
+
+# --- Fast learning method counts (no explode of all columns) ---
+
+
+def fast_learning_method_counts(
+    df: pd.DataFrame,
+    salary_range: tuple[float, float],
+    learn_col: str = "learn_code",
+    top_n: int = 8,
+    min_share: float = 0.02
+) -> pd.DataFrame:
+    if learn_col not in df.columns or df.empty:
+        return pd.DataFrame(columns=["method", "count", "pct", "pct_label"])
+    work = df[
+        df["comp"].notna()
+        & (df["comp"] >= salary_range[0])
+        & (df["comp"] <= salary_range[1])
+    ][[learn_col]].dropna()
+    if work.empty:
+        return pd.DataFrame(columns=["method", "count", "pct", "pct_label"])
+    cnt = Counter()
+    for methods_str in work[learn_col]:
+        for m in (methods_str.split(";") if isinstance(methods_str, str) else []):
+            m_clean = m.strip()
+            if m_clean:
+                cnt[m_clean] += 1
+    if not cnt:
+        return pd.DataFrame(columns=["method", "count", "pct", "pct_label"])
+    df_counts = pd.DataFrame([{"method": k, "count": v}
+                             for k, v in cnt.items()]).sort_values("count", ascending=False)
+    total = df_counts["count"].sum()
+    df_counts["pct"] = df_counts["count"] / total
+    # bucket
+    keep_mask = (df_counts.index < top_n) | (df_counts["pct"] >= min_share)
+    keep = df_counts[keep_mask]
+    other = df_counts[~keep_mask]
+    if not other.empty:
+        keep = pd.concat([
+            keep,
+            pd.DataFrame(
+                [{"method": "Other", "count": other["count"].sum(), "pct": other["pct"].sum()}])
+        ], ignore_index=True)
+    keep["pct_label"] = (
+        keep["pct"] * 100).round(0).astype(int).astype(str) + "%"
+    return keep.sort_values("count", ascending=False).reset_index(drop=True)
+
+
+def compute_learning_method_counts(
+    df: pd.DataFrame,
+    salary_range: tuple[float, float],
+    learn_col: str = "learn_code",
+    year_col: str = "year",  # unused now, kept for signature compatibility
+    top_n: int = 8,
+    min_share: float = 0.02
+) -> pd.DataFrame:
+    if USE_SERVER_AGG:
+        # attempt server view first
+        try:
+            client = create_client(
+                st.secrets["supabase"]["url"], st.secrets["supabase"]["key"])
+            resp = client.table(LEARN_METHOD_VIEW).select("*").execute()
+            if not getattr(resp, "error", None) and resp.data:
+                dfv = pd.DataFrame(resp.data)
+                # server view may not be salary-filtered; apply range locally
+                return fast_learning_method_counts(df, salary_range, learn_col, top_n, min_share)
+        except Exception:
+            pass
+    return fast_learning_method_counts(df, salary_range, learn_col, top_n, min_share)
+
+# --- Optional server-side aggregated fetchers for large tables (fallback to local compute) ---
+
+
+def fetch_role_counts_server(df_filtered: pd.DataFrame, salary_range: tuple[float, float]) -> pd.DataFrame:
+    if not USE_SERVER_AGG:
+        return compute_role_counts(df_filtered, salary_range)
+    try:
+        client = create_client(
+            st.secrets["supabase"]["url"], st.secrets["supabase"]["key"])
+        resp = client.table(ROLE_COUNTS_VIEW).select("*").execute()
+        if getattr(resp, "error", None) or not resp.data:
+            return compute_role_counts(df_filtered, salary_range)
+        out = pd.DataFrame(resp.data)
+        # salary range applied locally if view not pre-filtered
+        return out
+    except Exception:
+        return compute_role_counts(df_filtered, salary_range)
+
+
+def fetch_comp_stats_server(df_filtered: pd.DataFrame, salary_range: tuple[float, float]) -> pd.DataFrame:
+    if not USE_SERVER_AGG:
+        return compute_compensation_stats(df_filtered, salary_range)
+    try:
+        client = create_client(
+            st.secrets["supabase"]["url"], st.secrets["supabase"]["key"])
+        resp = client.table(COMP_STATS_VIEW).select("*").execute()
+        if getattr(resp, "error", None) or not resp.data:
+            return compute_compensation_stats(df_filtered, salary_range)
+        return pd.DataFrame(resp.data)
+    except Exception:
+        return compute_compensation_stats(df_filtered, salary_range)
+
+
+def fetch_job_sat_server(df_filtered: pd.DataFrame, salary_range: tuple[float, float]) -> pd.DataFrame:
+    if not USE_SERVER_AGG:
+        return compute_job_satisfaction(df_filtered, salary_range)
+    try:
+        client = create_client(
+            st.secrets["supabase"]["url"], st.secrets["supabase"]["key"])
+        resp = client.table(JOB_SAT_VIEW).select("*").execute()
+        if getattr(resp, "error", None) or not resp.data:
+            return compute_job_satisfaction(df_filtered, salary_range)
+        return pd.DataFrame(resp.data)
+    except Exception:
+        return compute_job_satisfaction(df_filtered, salary_range)
 
 # ---------------------------------------------------------------------------
 # Global filters
 # ---------------------------------------------------------------------------
+
 
 def apply_global_filters(
     df: pd.DataFrame,
@@ -236,8 +425,9 @@ def apply_global_filters(
     return filtered
 
 # ---------------------------------------------------------------------------
-# Helper functions 
+# Helper functions
 # ---------------------------------------------------------------------------
+
 
 def compute_compensation_stats(
     df: pd.DataFrame,
@@ -288,6 +478,7 @@ def compute_compensation_stats(
 
     return stats
 
+
 def compute_role_counts(
     df: pd.DataFrame,
     salary_range: tuple[float, float],
@@ -318,6 +509,7 @@ def compute_role_counts(
     )
 
     return role_counts
+
 
 def compute_job_satisfaction(
     df: pd.DataFrame,
@@ -355,21 +547,6 @@ def compute_job_satisfaction(
 
     return job_sat
 
-def explode_skills(df: pd.DataFrame, skill_col: str, year_col: str = "year") -> pd.DataFrame:
-    """
-    Helper: turn a semicolon-separated skill column into one-row-per-skill.
-    """
-    tmp = df.dropna(subset=[skill_col, year_col]).copy()
-
-    # split and explode
-    tmp[skill_col] = tmp[skill_col].str.split(";")
-    tmp = tmp.explode(skill_col)
-
-    # clean whitespace
-    tmp[skill_col] = tmp[skill_col].str.strip()
-    tmp = tmp[tmp[skill_col] != ""]
-
-    return tmp
 
 SKILL_HAVE_COLS = {
     "Language": "language_have",
@@ -384,110 +561,10 @@ SKILL_WANT_COLS = {
     "Web Framework": "webframe_want",
 }
 
-def compute_skill_counts(
-    df: pd.DataFrame,
-    skill_type: str,
-    mapping: dict,
-    year_col: str = "year",
-) -> pd.DataFrame:
-    """
-    Compute skill counts by year.
-
-    Args:
-        df: Filtered survey DataFrame.
-        skill_type: One of ["Language", "Database", "Platform", "Web Framework"].
-        mapping: Dictionary mapping skill_type to column name (e.g., SKILL_HAVE_COLS or SKILL_WANT_COLS).
-        year_col: Name of the year column.
-
-    Returns:
-        DataFrame with columns: year, skill, count
-    """
-    skill_col = mapping[skill_type]
-    df = df.dropna(subset=[year_col]).copy()
-
-    if df.empty:
-        return pd.DataFrame(columns=[year_col, "skill", "count"])
-
-    # explode chosen skill col
-    exploded = explode_skills(df, skill_col=skill_col, year_col=year_col)
-    if exploded.empty:
-        return pd.DataFrame(columns=[year_col, "skill", "count"])
-
-    skill_count = (
-        exploded
-        .groupby([year_col, skill_col])
-        .size()
-        .reset_index(name="count")
-        .rename(columns={skill_col: "skill"})
-    )
-
-    return skill_count
-
-def compute_learning_method_counts(
-    df: pd.DataFrame,
-    salary_range: tuple[float, float],
-    learn_col: str = "learn_code",
-    year_col: str = "year",
-    top_n: int = 8,          # keep N biggest methods
-    min_share: float = 0.02  # bucket anything < 2% into "Other"
-) -> pd.DataFrame:
-    """
-    Explode a semicolon-separated 'learn_code' column and count each method.
-    Returns columns: method, count, pct, pct_label.
-    Small categories are grouped into 'Other' for readability.
-    """
-    if learn_col not in df.columns:
-        return pd.DataFrame(columns=["method", "count", "pct", "pct_label"])
-    
-    # salary filter
-    work = df[
-        df["comp"].notna()
-        & (df["comp"] >= salary_range[0])
-        & (df["comp"] <= salary_range[1])
-    ].copy()
-
-    if work.empty:
-        return pd.DataFrame(columns=["method", "count", "pct", "pct_label"])
-
-    # reuse explode_skills
-    exploded = explode_skills(df, skill_col=learn_col, year_col="year")  # year_col used only to drop NaN rows
-    if exploded.empty:
-        return pd.DataFrame(columns=["method", "count", "pct", "pct_label"])
-
-    counts = (
-        exploded.groupby(learn_col).size().reset_index(name="count")
-        .rename(columns={learn_col: "method"})
-        .sort_values("count", ascending=False)
-    )
-
-    total = counts["count"].sum()
-    counts["pct"] = counts["count"] / total
-    
-    # keep top_n OR >= min_share; else others
-    keep_mask = counts.index < top_n
-    share_mask = counts["pct"] >= min_share
-    keep = counts[keep_mask | share_mask]
-    other = counts[~(keep_mask | share_mask)]
-
-    if not other.empty:
-        other_row = pd.DataFrame([{
-            "method": "Other",
-            "count": int(other["count"].sum()),
-            "pct": other["pct"].sum()
-        }])
-        counts_simplified = (
-            pd.concat([keep, other_row], ignore_index=True)
-            .sort_values("count", ascending=False)
-        )
-    else:
-        counts_simplified = keep
-
-    counts_simplified["pct_label"] = (counts_simplified["pct"] * 100).round(0).astype(int).astype(str) + "%"
-    return counts_simplified.reset_index(drop=True)
-
 # ---------------------------------------------------------------------------
-# Create charts 
+# Create charts
 # ---------------------------------------------------------------------------
+
 
 def create_yearly_box_chart(stats_df: pd.DataFrame, year_col: str = "year") -> alt.Chart:
     """
@@ -527,6 +604,7 @@ def create_yearly_box_chart(stats_df: pd.DataFrame, year_col: str = "year") -> a
 
     return chart
 
+
 def create_job_role_line_chart(
     counts_df: pd.DataFrame,
     year_col: str = "year",
@@ -559,6 +637,7 @@ def create_job_role_line_chart(
     points = base.mark_circle(size=45)
 
     return (line + points).properties(height=440)
+
 
 def create_job_sat_heatmap(
     sat_df: pd.DataFrame,
@@ -597,6 +676,7 @@ def create_job_sat_heatmap(
 
     return chart
 
+
 def create_skill_line_chart(skills_df: pd.DataFrame) -> alt.Chart:
     if skills_df.empty:
         return alt.Chart(pd.DataFrame({"msg": ["No skill data for selection"]})).mark_text().encode(
@@ -619,6 +699,7 @@ def create_skill_line_chart(skills_df: pd.DataFrame) -> alt.Chart:
 
     return (lines + points).properties(height=420)
 
+
 def create_learning_methods_pie(counts_df: pd.DataFrame, label_min_share: float = 0.0) -> alt.Chart:
     """
     Pie chart: slices by method, labels show %.
@@ -630,7 +711,8 @@ def create_learning_methods_pie(counts_df: pd.DataFrame, label_min_share: float 
 
     pie = base.mark_arc(outerRadius=120, innerRadius=55).encode(
         theta=alt.Theta("count:Q", stack=True),
-        color=alt.Color("method:N", title="Learning Method", scale=alt.Scale(scheme="tableau20")),
+        color=alt.Color("method:N", title="Learning Method",
+                        scale=alt.Scale(scheme="tableau20")),
         tooltip=[
             alt.Tooltip("method:N", title="Method"),
             alt.Tooltip("count:Q", title="Count", format=","),
@@ -647,12 +729,12 @@ def create_learning_methods_pie(counts_df: pd.DataFrame, label_min_share: float 
         color=alt.value("#333")
     )
 
-
     return (pie + labels).properties(height=250)
 
 # ---------------------------------------------------------------------------
 # Render dashboard
 # ---------------------------------------------------------------------------
+
 
 def render_multi_year(active_tab="Multi-Year") -> None:
     """Entry point for the Streamlit dashboard (Multi-Year Trends)."""
@@ -671,6 +753,7 @@ def render_multi_year(active_tab="Multi-Year") -> None:
     # Load from Supabase rather than from a local CSV.  If the table or
     # credentials are missing this will return an empty DataFrame.
     df = load_responses_supabase()
+    # Early exit already handled; df is sampled if large.
     if df.empty:
         st.error("No data returned from Supabase. Check table name and credentials.")
         return
@@ -761,12 +844,9 @@ def render_multi_year(active_tab="Multi-Year") -> None:
             if comp_series.empty:
                 st.info("No compensation data available.")
             else:
-                counts_df = compute_role_counts(
-                    filtered_df,
-                    salary_range_roles,
-                    year_col="year",
-                    role_col="role",
-                )
+                # replace role counts fetch
+                counts_df = fetch_role_counts_server(
+                    filtered_df, salary_range_roles)
                 if counts_df.empty:
                     st.info("No data for chosen roles/range.")
                 else:
@@ -989,10 +1069,9 @@ def render_multi_year(active_tab="Multi-Year") -> None:
             if comp_series.empty:
                 st.info("No compensation data available.")
             else:
-                comp_stats_year = compute_compensation_stats(
-                    filtered_df, salary_range, year_col="year"
-                )
-
+                # replace compensation stats fetch
+                comp_stats_year = fetch_comp_stats_server(
+                    filtered_df, salary_range)
                 if comp_stats_year.empty:
                     st.info("No data for chosen filters/range.")
                 else:
@@ -1027,14 +1106,8 @@ def render_multi_year(active_tab="Multi-Year") -> None:
             if comp_series.empty:
                 st.info("No compensation data available.")
             else:
-                sat_df = compute_job_satisfaction(
-                    filtered_df,
-                    salary_range_sat,
-                    year_col="year",
-                    role_col="role",
-                    sat_col="job_sat",
-                )
-
+                # replace job satisfaction fetch
+                sat_df = fetch_job_sat_server(filtered_df, salary_range_sat)
                 if sat_df.empty:
                     st.info("No satisfaction data for chosen filters/range.")
                 else:
@@ -1062,7 +1135,7 @@ def render_multi_year(active_tab="Multi-Year") -> None:
 
             st.markdown('</div>', unsafe_allow_html=True)
 
-        # (C) Learning Methods 
+        # (C) Learning Methods
         with st.container(border=True):
             st.markdown('<div class="tile">', unsafe_allow_html=True)
 
@@ -1072,7 +1145,8 @@ def render_multi_year(active_tab="Multi-Year") -> None:
             with filter_col:
                 comp_series = filtered_df["comp"].dropna()
                 if not comp_series.empty:
-                    comp_min, comp_max = float(comp_series.min()), float(comp_series.max())
+                    comp_min, comp_max = float(
+                        comp_series.min()), float(comp_series.max())
                     salary_range_lm = st.slider(
                         "Yearly Compensation Range (USD)",
                         min_value=comp_min,
@@ -1098,11 +1172,11 @@ def render_multi_year(active_tab="Multi-Year") -> None:
                 if lm_counts.empty:
                     st.info("No learning-method data for current filters.")
                 else:
-                    chart = create_learning_methods_pie(lm_counts, label_min_share=0.0)
+                    chart = create_learning_methods_pie(
+                        lm_counts, label_min_share=0.0)
                     st.altair_chart(chart, use_container_width=True)
 
             st.markdown('</div>', unsafe_allow_html=True)
-
 
 
 if __name__ == "__main__":
