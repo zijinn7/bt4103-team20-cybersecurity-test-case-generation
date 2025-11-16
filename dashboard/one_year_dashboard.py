@@ -336,7 +336,16 @@ def create_scatter_chart(stats_df: pd.DataFrame) -> alt.Chart:
                             titleOrient='left',
                             orient='right',
                             symbolSize=30, labelFontSize=8, titleFontSize=10)),
-        tooltip=['role', 'avg_work_exp', 'median_comp', 'mean_comp', 'count']
+        tooltip=[
+            alt.Tooltip('role:N', title='role'),
+            alt.Tooltip('avg_work_exp:Q',
+                        title='avg. experience (yrs)', format='.1f'),
+            alt.Tooltip('median_comp:Q',
+                        title='median salary (USD)', format=',.0f'),
+            alt.Tooltip('mean_comp:Q',
+                        title='average salary (USD)', format=',.0f'),
+            alt.Tooltip('count:Q', title='respondents', format=',')
+        ]
     ).properties(height=365)
     return base
 
@@ -472,82 +481,79 @@ def create_skills_diverging_dot_chart(skills_df: pd.DataFrame, title: str) -> al
     track_work = base.mark_rule(strokeWidth=5, color=colour_worked, opacity=0.7).encode(
         y=alt.Y("skill:N", title=""),
         x="worked_pct:Q",
-        x2="midpoint:Q"
+        x2="midpoint:Q",
+        tooltip=[
+            alt.Tooltip("skill:N", title="Skill"),
+            alt.Tooltip("worked_pct:Q", title="Worked With (%)", format=".1f"),
+            alt.Tooltip(
+                "want_pct:Q", title="Want To Work With (%)", format=".1f"),
+        ],
     )
 
     track_want = base.mark_rule(strokeWidth=5, color=colour_want, opacity=0.7).encode(
         y=alt.Y("skill:N", title=""),
         x="midpoint:Q",
-        x2="want_pct:Q"
+        x2="want_pct:Q",
+        tooltip=[
+            alt.Tooltip("skill:N", title="Skill"),
+            alt.Tooltip("worked_pct:Q", title="Worked With (%)", format=".1f"),
+            alt.Tooltip(
+                "want_pct:Q", title="Want To Work With (%)", format=".1f"),
+        ],
     )
 
-    # dots
-    dot_worked = base.mark_point(
-        size=110, filled=True, color=colour_worked
-    ).encode(
+    dot_worked = base.mark_point(size=110, filled=True, color=colour_worked).encode(
         y="skill:N",
         x=alt.X("worked_pct:Q", scale=alt.Scale(
             domain=[0, 100]), title="Percentage"),
         tooltip=[
             alt.Tooltip("skill:N", title="Skill"),
-            alt.Tooltip("worked_pct:Q", title="Worked With", format=".1f"),
+            alt.Tooltip("worked_pct:Q", title="Worked With (%)", format=".1f"),
+            alt.Tooltip(
+                "want_pct:Q", title="Want To Work With (%)", format=".1f"),
         ],
     )
 
-    dot_want = base.mark_point(
-        size=110, filled=True, color=colour_want
-    ).encode(
+    dot_want = base.mark_point(size=110, filled=True, color=colour_want).encode(
         y="skill:N",
         x=alt.X("want_pct:Q", scale=alt.Scale(domain=[0, 100])),
         tooltip=[
             alt.Tooltip("skill:N", title="Skill"),
-            alt.Tooltip("want_pct:Q", title="Want To Work With", format=".1f"),
+            alt.Tooltip("worked_pct:Q", title="Worked With (%)", format=".1f"),
+            alt.Tooltip(
+                "want_pct:Q", title="Want To Work With (%)", format=".1f"),
         ],
     )
 
-    # % labels beside dots
-    # worked with
-    text_work_left = base.transform_filter(
-        "datum.worked_pct <= datum.want_pct"
-    ).mark_text(
+    text_work_left = base.transform_filter("datum.worked_pct <= datum.want_pct").mark_text(
         align='right', dx=-10, baseline='middle', color=colour_worked, fontSize=11
     ).encode(
         y="skill:N", x="worked_pct:Q", text="worked_label:N"
     )
 
-    text_work_right = base.transform_filter(
-        "datum.worked_pct > datum.want_pct"
-    ).mark_text(
+    text_work_right = base.transform_filter("datum.worked_pct > datum.want_pct").mark_text(
         align='left', dx=10, baseline='middle', color=colour_worked, fontSize=11
     ).encode(
         y="skill:N", x="worked_pct:Q", text="worked_label:N"
     )
 
-    # want to work with
-    text_want_right = base.transform_filter(
-        "datum.want_pct >= datum.worked_pct"
-    ).mark_text(
+    text_want_right = base.transform_filter("datum.want_pct >= datum.worked_pct").mark_text(
         align='left', dx=10, baseline='middle', color=colour_want, fontSize=11
     ).encode(
         y="skill:N", x="want_pct:Q", text="want_label:N"
     )
 
-    text_want_left = base.transform_filter(
-        "datum.want_pct < datum.worked_pct"
-    ).mark_text(
+    text_want_left = base.transform_filter("datum.want_pct < datum.worked_pct").mark_text(
         align='right', dx=-10, baseline='middle', color=colour_want, fontSize=11
     ).encode(
         y="skill:N", x="want_pct:Q", text="want_label:N"
     )
 
-    # combine layers
-    chart = (track_work + track_want + dot_worked + dot_want + text_work_left + text_work_right + text_want_left + text_want_right).configure_view(
-        strokeOpacity=0
-    ).configure_axisX(
+    chart = (track_work + track_want + dot_worked + dot_want +
+             text_work_left + text_work_right + text_want_left + text_want_right
+             ).configure_view(strokeOpacity=0).configure_axisX(
         grid=True, gridOpacity=0.08, tickCount=11
-    ).configure_title(
-        fontSize=14, anchor='start'
-    )
+    ).configure_title(fontSize=14, anchor='start')
 
     return chart
 
