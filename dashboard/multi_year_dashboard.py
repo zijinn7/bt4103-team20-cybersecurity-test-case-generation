@@ -54,6 +54,34 @@ import streamlit as st
 import altair as alt
 from collections import Counter
 
+# --- Interaction control helper ---
+
+
+def set_interaction_enabled(enabled: bool):
+    if not enabled:
+        st.markdown("""
+        <style>
+        .block-container { pointer-events: none; }
+        .loading-overlay {
+            position: fixed; inset: 0;
+            background: rgba(255,255,255,0.65);
+            backdrop-filter: blur(2px);
+            z-index: 10000;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.1rem; font-weight: 600; color: #333;
+        }
+        </style>
+        <div class="loading-overlay">Loading…</div>
+        """, unsafe_allow_html=True)
+    else:
+        st.markdown("""
+        <style>
+        .block-container { pointer-events: auto; }
+        .loading-overlay { display: none; }
+        </style>
+        """, unsafe_allow_html=True)
+
+
 # -------- Performance / Server Aggregation Config (no sampling) --------
 # set to 1 to use Supabase views if present
 USE_SERVER_AGG = os.environ.get("USE_SERVER_AGG", "0") == "1"
@@ -738,8 +766,6 @@ def create_learning_methods_pie(counts_df: pd.DataFrame, label_min_share: float 
 
 def render_multi_year(active_tab="Multi-Year") -> None:
     """Entry point for the Streamlit dashboard (Multi-Year Trends)."""
-    # Page config is set in the parent application.  Do not call set_page_config here.
-
     if active_tab != "Multi-Year":
         return
 
@@ -749,434 +775,443 @@ def render_multi_year(active_tab="Multi-Year") -> None:
         </style>
         """, unsafe_allow_html=True)
 
-    # ---------- load ----------
-    # Load from Supabase rather than from a local CSV.  If the table or
-    # credentials are missing this will return an empty DataFrame.
-    df = load_responses_supabase()
-    # Early exit already handled; df is sampled if large.
-    if df.empty:
-        st.error("No data returned from Supabase. Check table name and credentials.")
-        return
+    try:
+        set_interaction_enabled(False)  # disable interactions while building
 
-    st.markdown("""
-        <style>
-        [data-testid="stSidebar"] {
-            background: transparent !important;
-            padding: 0 !important;
-            margin: 0 !important;
-        }
-        [data-testid="stSidebar"] > div:first-child {
-            background: var(--secondary-background-color);
-            border-radius: 16px;
-            border: 5px solid rgba(0,0,0,0.08);
-            margin: 7rem 0.5rem 1.5rem 0.5rem;
-            padding: 1.2rem 1rem 1.2rem 1rem;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
-            height: calc(50vh);
-        }
-        </style>
-    """, unsafe_allow_html=True)
+        # ---------- load ----------
+        df = load_responses_supabase()
+        if df.empty:
+            st.error(
+                "No data returned from Supabase. Check table name and credentials.")
+            return  # early exit; finally will re-enable
 
-    # st.sidebar.header("Global Filters")
-    st.markdown("""
-        <style>
-        [data-testid="stSidebar"] {
-            background: transparent !important;
-            padding: 0 !important;
-            margin: 0 !important;
-        }
-        [data-testid="stSidebar"] > div:first-child {
-            background: var(--secondary-background-color);
-            border-radius: 16px;
-            border: 5px solid rgba(0,0,0,0.08);
-            margin: 7rem 0.5rem 1.5rem 0.5rem;
-            padding: 1.2rem 1rem 1.2rem 1rem;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
-            height: calc(50vh);
-        }
-        </style>
-    """, unsafe_allow_html=True)
-
-    st.sidebar.header("Global Filters")
-    country_options = sorted(df['country'].dropna().unique())
-    ed_options = sorted(df['ed_level'].dropna().unique())
-    role_options = sorted(df['role'].dropna().unique())
-
-    selected_countries = st.sidebar.multiselect(
-        "Country",
-        options=country_options, default=[], placeholder="All countries")
-    selected_ed_levels = st.sidebar.multiselect(
-        "Education Level", options=ed_options, default=[], placeholder="All education levels")
-    selected_roles = st.sidebar.multiselect(
-        "Job Role", options=role_options, default=[], placeholder="All job roles"
-    )
-
-    filtered_df = apply_global_filters(
-        df, selected_countries, selected_ed_levels, selected_roles)
-    st.caption(f"**Responses after filtering:** {len(filtered_df):,}")
-
-    # ------------------------ 2-column layout ------------------------
-    # left col two rows (1 tile + 2 tiles); right col three rows
-    left, right = st.columns([2, 1], gap="large")
-
-    # === LEFT — Row 1: Job Role Trends (wide) ===
-    with left:
-        # native bordered container (the card)
-        with st.container(border=True):
-            st.markdown('<div class="tile">', unsafe_allow_html=True)
-            sub_col, filter_col = st.columns([2, 1])
-            with sub_col:
-                st.subheader("Job Role Trends")
-            with filter_col:
-                comp_series = filtered_df["comp"].dropna()
-                if not comp_series.empty:
-                    comp_min, comp_max = float(
-                        comp_series.min()), float(comp_series.max())
-                    salary_range_roles = st.slider(
-                        "Yearly Compensation Range (USD)",
-                        min_value=comp_min,
-                        max_value=comp_max,
-                        value=(comp_min, comp_max),
-                        key="salary_range_roles",
-                    )
-                else:
-                    salary_range_roles = (0.0, 0.0)
-            if comp_series.empty:
-                st.info("No compensation data available.")
-            else:
-                # replace role counts fetch
-                counts_df = fetch_role_counts_server(
-                    filtered_df, salary_range_roles)
-                if counts_df.empty:
-                    st.info("No data for chosen roles/range.")
-                else:
-                    if not selected_roles:  # user didn't pick any global roles
-                        top_roles = (
-                            counts_df.groupby("role")["count"]
-                            .sum()
-                            .sort_values(ascending=False)
-                            .head(5)
-                            .index
-                        )
-                        counts_df = counts_df[counts_df["role"].isin(
-                            top_roles)]
-                        st.caption(
-                            "Showing top 5 roles by total responses. Select roles in the sidebar to view specific ones.")
-                    else:
-                        counts_df = counts_df[counts_df["role"].isin(
-                            selected_roles)]
-                    trend_chart = create_job_role_line_chart(
-                        counts_df,
-                        year_col="year",
-                        role_col="role",
-                    )
-                    st.altair_chart(trend_chart, use_container_width=True)
-            st.markdown('</div>', unsafe_allow_html=True)
-
-        # === LEFT — Row 2: (A) Skills Worked With  (B) Skills Desired ===
-        c1, c2 = st.columns(2, gap="large")
-
-        # (A) Skills Worked With
-        with c1:
-            st.markdown("""
-                <style>
-                .sticky-right { position: sticky; top: 1rem; }
-                </style>
-                """, unsafe_allow_html=True)
-            with st.container(border=True):
-                st.markdown('<div class="tile">', unsafe_allow_html=True)
-
-                sub_col, filter_col = st.columns([2, 1])
-                with sub_col:
-                    st.subheader("Skills Worked With")
-                with filter_col:
-                    skill_type = st.selectbox(
-                        "",
-                        ["Language", "Database", "Platform", "Web Framework"],
-                        index=0,
-                        key="skills_worked_type",
-                        label_visibility="collapsed",
-                    )
-
-                # aggregate
-                skills_counts = compute_skill_counts(
-                    filtered_df,
-                    skill_type=skill_type,
-                    mapping=SKILL_HAVE_COLS,
-                    year_col="year",
-                )
-
-                if skills_counts.empty:
-                    st.info("No skill data for chosen filters/range.")
-                else:
-                    # figure out what skills are available for this type
-                    available_skills = (
-                        skills_counts["skill"]
-                        .dropna()
-                        .sort_values()
-                        .unique()
-                        .tolist()
-                    )
-
-                    # get top 3 by total count
-                    top_skills = (
-                        skills_counts.groupby("skill")["count"]
-                        .sum()
-                        .sort_values(ascending=False)
-                        .head(3)
-                        .index
-                        .tolist()
-                    )
-
-                    # card-level multiselect
-                    selected_skills_card = st.multiselect(
-                        "Skills to display",
-                        options=available_skills,
-                        default=top_skills,
-                        key=f"skills_worked_select_{skill_type.replace(' ', '_')}",
-                        help="Pick which skills to show for this category.",
-                    )
-
-                    # apply the selection (fallback to top 3 if user cleared all)
-                    if selected_skills_card:
-                        skills_counts = skills_counts[
-                            skills_counts["skill"].isin(selected_skills_card)
-                        ]
-                    else:
-                        # user cleared everything, show top 3 again
-                        skills_counts = skills_counts[
-                            skills_counts["skill"].isin(top_skills)
-                        ]
-                        st.caption(
-                            "No skills selected — showing top 5 for this category.")
-
-                    # plot
-                    skill_chart = create_skill_line_chart(skills_counts)
-                    st.altair_chart(skill_chart, use_container_width=True)
-
-                st.markdown('</div>', unsafe_allow_html=True)
-
-        # (B) Skills Desired
-        with c2:
-            st.markdown("""
-                <style>
-                .sticky-right { position: sticky; top: 1rem; }
-                </style>
-                """, unsafe_allow_html=True)
-            with st.container(border=True):
-                st.markdown('<div class="tile">', unsafe_allow_html=True)
-
-                sub_col, filter_col = st.columns([2, 1])
-                with sub_col:
-                    st.subheader("Skills Desired")
-                with filter_col:
-                    skill_type = st.selectbox(
-                        "",
-                        ["Language", "Database", "Platform", "Web Framework"],
-                        index=0,
-                        key="skills_desired_type",
-                        label_visibility="collapsed",
-                    )
-
-                # aggregate
-                skills_counts = compute_skill_counts(
-                    filtered_df,
-                    skill_type=skill_type,
-                    mapping=SKILL_WANT_COLS,
-                    year_col="year",
-                )
-
-                if skills_counts.empty:
-                    st.info("No skill data for chosen filters/range.")
-                else:
-                    # figure out what skills are available for this type
-                    available_skills = (
-                        skills_counts["skill"]
-                        .dropna()
-                        .sort_values()
-                        .unique()
-                        .tolist()
-                    )
-
-                    # get top 3 by total count
-                    top_skills = (
-                        skills_counts.groupby("skill")["count"]
-                        .sum()
-                        .sort_values(ascending=False)
-                        .head(3)
-                        .index
-                        .tolist()
-                    )
-
-                    # card-level multiselect
-                    selected_skills_card = st.multiselect(
-                        "Skills to display",
-                        options=available_skills,
-                        default=top_skills,
-                        key=f"skills_desired_select_{skill_type.replace(' ', '_')}",
-                        help="Pick which skills to show for this category.",
-                    )
-
-                    # apply the selection (fallback to top 3 if user cleared all)
-                    if selected_skills_card:
-                        skills_counts = skills_counts[
-                            skills_counts["skill"].isin(selected_skills_card)
-                        ]
-                    else:
-                        # user cleared everything, show top 3 again
-                        skills_counts = skills_counts[
-                            skills_counts["skill"].isin(top_skills)
-                        ]
-                        st.caption(
-                            "No skills selected — showing top 5 for this category.")
-
-                    # plot
-                    skill_chart = create_skill_line_chart(skills_counts)
-                    st.altair_chart(skill_chart, use_container_width=True)
-
-                st.markdown('</div>', unsafe_allow_html=True)
-
-    # === RIGHT — (A) Median Salary  (B) Job Satisfaction  (C) Learning Methods ===
-    with right:
         st.markdown("""
-            <style>
-            .sticky-right { position: sticky; top: 1rem; }
-            </style>
-            """, unsafe_allow_html=True)
+        <style>
+        [data-testid="stSidebar"] {
+            background: transparent !important;
+            padding: 0 !important;
+            margin: 0 !important;
+        }
+        [data-testid="stSidebar"] > div:first-child {
+            background: var(--secondary-background-color);
+            border-radius: 16px;
+            border: 5px solid rgba(0,0,0,0.08);
+            margin: 7rem 0.5rem 1.5rem 0.5rem;
+            padding: 1.2rem 1rem 1.2rem 1rem;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+            height: calc(50vh);
+        }
+        </style>
+    """, unsafe_allow_html=True)
 
-        # (A) Median Salary
-        with st.container(border=True):
-            st.markdown('<div class="tile">', unsafe_allow_html=True)
+        # st.sidebar.header("Global Filters")
+        st.markdown("""
+        <style>
+        [data-testid="stSidebar"] {
+            background: transparent !important;
+            padding: 0 !important;
+            margin: 0 !important;
+        }
+        [data-testid="stSidebar"] > div:first-child {
+            background: var(--secondary-background-color);
+            border-radius: 16px;
+            border: 5px solid rgba(0,0,0,0.08);
+            margin: 7rem 0.5rem 1.5rem 0.5rem;
+            padding: 1.2rem 1rem 1.2rem 1rem;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+            height: calc(50vh);
+        }
+        </style>
+    """, unsafe_allow_html=True)
 
-            sub_col, filter_col = st.columns([2, 1])
-            with sub_col:
-                st.subheader("Median Salary Trend")
-            with filter_col:
-                comp_series = filtered_df["comp"].dropna()
-                if not comp_series.empty:
-                    comp_min, comp_max = float(
-                        comp_series.min()), float(comp_series.max())
-                    salary_range = st.slider(
-                        "Yearly Compensation Range (USD)",
-                        min_value=comp_min,
-                        max_value=comp_max,
-                        value=(comp_min, comp_max),
-                        key="salary_range_multi",
+        st.sidebar.header("Global Filters")
+        country_options = sorted(df['country'].dropna().unique())
+        ed_options = sorted(df['ed_level'].dropna().unique())
+        role_options = sorted(df['role'].dropna().unique())
+
+        selected_countries = st.sidebar.multiselect(
+            "Country",
+            options=country_options, default=[], placeholder="All countries")
+        selected_ed_levels = st.sidebar.multiselect(
+            "Education Level", options=ed_options, default=[], placeholder="All education levels")
+        selected_roles = st.sidebar.multiselect(
+            "Job Role", options=role_options, default=[], placeholder="All job roles"
+        )
+
+        filtered_df = apply_global_filters(
+            df, selected_countries, selected_ed_levels, selected_roles)
+        st.caption(f"**Responses after filtering:** {len(filtered_df):,}")
+
+        # ------------------------ 2-column layout ------------------------
+        # left col two rows (1 tile + 2 tiles); right col three rows
+        left, right = st.columns([2, 1], gap="large")
+
+        # === LEFT — Row 1: Job Role Trends (wide) ===
+        with left:
+            # native bordered container (the card)
+            with st.container(border=True):
+                st.markdown('<div class="tile">', unsafe_allow_html=True)
+                sub_col, filter_col = st.columns([2, 1])
+                with sub_col:
+                    st.subheader("Job Role Trends")
+                with filter_col:
+                    comp_series = filtered_df["comp"].dropna()
+                    if not comp_series.empty:
+                        comp_min, comp_max = float(
+                            comp_series.min()), float(comp_series.max())
+                        salary_range_roles = st.slider(
+                            "Yearly Compensation Range (USD)",
+                            min_value=comp_min,
+                            max_value=comp_max,
+                            value=(comp_min, comp_max),
+                            key="salary_range_roles",
+                        )
+                    else:
+                        salary_range_roles = (0.0, 0.0)
+                if comp_series.empty:
+                    st.info("No compensation data available.")
+                else:
+                    # replace role counts fetch
+                    counts_df = fetch_role_counts_server(
+                        filtered_df, salary_range_roles)
+                    if counts_df.empty:
+                        st.info("No data for chosen roles/range.")
+                    else:
+                        if not selected_roles:  # user didn't pick any global roles
+                            top_roles = (
+                                counts_df.groupby("role")["count"]
+                                .sum()
+                                .sort_values(ascending=False)
+                                .head(5)
+                                .index
+                            )
+                            counts_df = counts_df[counts_df["role"].isin(
+                                top_roles)]
+                            st.caption(
+                                "Showing top 5 roles by total responses. Select roles in the sidebar to view specific ones.")
+                        else:
+                            counts_df = counts_df[counts_df["role"].isin(
+                                selected_roles)]
+                        trend_chart = create_job_role_line_chart(
+                            counts_df,
+                            year_col="year",
+                            role_col="role",
+                        )
+                        st.altair_chart(trend_chart, use_container_width=True)
+                st.markdown('</div>', unsafe_allow_html=True)
+
+            # === LEFT — Row 2: (A) Skills Worked With  (B) Skills Desired ===
+            c1, c2 = st.columns(2, gap="large")
+
+            # (A) Skills Worked With
+            with c1:
+                st.markdown("""
+                    <style>
+                    .sticky-right { position: sticky; top: 1rem; }
+                    </style>
+                    """, unsafe_allow_html=True)
+                with st.container(border=True):
+                    st.markdown('<div class="tile">', unsafe_allow_html=True)
+
+                    sub_col, filter_col = st.columns([2, 1])
+                    with sub_col:
+                        st.subheader("Skills Worked With")
+                    with filter_col:
+                        skill_type = st.selectbox(
+                            "",
+                            ["Language", "Database", "Platform", "Web Framework"],
+                            index=0,
+                            key="skills_worked_type",
+                            label_visibility="collapsed",
+                        )
+
+                    # aggregate
+                    skills_counts = compute_skill_counts(
+                        filtered_df,
+                        skill_type=skill_type,
+                        mapping=SKILL_HAVE_COLS,
+                        year_col="year",
                     )
-                else:
-                    salary_range = (0.0, 0.0)
 
-            if comp_series.empty:
-                st.info("No compensation data available.")
-            else:
-                # replace compensation stats fetch
-                comp_stats_year = fetch_comp_stats_server(
-                    filtered_df, salary_range)
-                if comp_stats_year.empty:
-                    st.info("No data for chosen filters/range.")
-                else:
-                    box_chart = create_yearly_box_chart(
-                        comp_stats_year, year_col="year")
-                    st.altair_chart(box_chart, use_container_width=True)
+                    if skills_counts.empty:
+                        st.info("No skill data for chosen filters/range.")
+                    else:
+                        # figure out what skills are available for this type
+                        available_skills = (
+                            skills_counts["skill"]
+                            .dropna()
+                            .sort_values()
+                            .unique()
+                            .tolist()
+                        )
 
-            st.markdown('</div>', unsafe_allow_html=True)
-
-        # (B) Job Satisfaction
-        with st.container(border=True):
-            st.markdown('<div class="tile">', unsafe_allow_html=True)
-
-            sub_col, filter_col = st.columns([2, 1])
-            with sub_col:
-                st.subheader("Job Satisfaction Over Time")
-            with filter_col:
-                comp_series = filtered_df["comp"].dropna()
-                if not comp_series.empty:
-                    comp_min, comp_max = float(
-                        comp_series.min()), float(comp_series.max())
-                    salary_range_sat = st.slider(
-                        "Yearly Compensation Range (USD)",
-                        min_value=comp_min,
-                        max_value=comp_max,
-                        value=(comp_min, comp_max),
-                        key="salary_range_satisfaction",
-                    )
-                else:
-                    salary_range_sat = (0.0, 0.0)
-
-            if comp_series.empty:
-                st.info("No compensation data available.")
-            else:
-                # replace job satisfaction fetch
-                sat_df = fetch_job_sat_server(filtered_df, salary_range_sat)
-                if sat_df.empty:
-                    st.info("No satisfaction data for chosen filters/range.")
-                else:
-                    if not selected_roles:
-                        # no roles chosen globally, show top 5 by number of responses
-                        top_roles = (
-                            sat_df.groupby("role")["count"]
+                        # get top 3 by total count
+                        top_skills = (
+                            skills_counts.groupby("skill")["count"]
                             .sum()
                             .sort_values(ascending=False)
-                            .head(5)
+                            .head(3)
                             .index
+                            .tolist()
                         )
-                        sat_df = sat_df[sat_df["role"].isin(top_roles)]
-                        st.caption(
-                            "Showing top 5 roles by # of satisfaction responses. Select roles in the sidebar to view others.")
-                    else:
-                        sat_df = sat_df[sat_df["role"].isin(selected_roles)]
 
-                    heatmap = create_job_sat_heatmap(
-                        sat_df,
+                        # card-level multiselect
+                        selected_skills_card = st.multiselect(
+                            "Skills to display",
+                            options=available_skills,
+                            default=top_skills,
+                            key=f"skills_worked_select_{skill_type.replace(' ', '_')}",
+                            help="Pick which skills to show for this category.",
+                        )
+
+                        # apply the selection (fallback to top 3 if user cleared all)
+                        if selected_skills_card:
+                            skills_counts = skills_counts[
+                                skills_counts["skill"].isin(
+                                    selected_skills_card)
+                            ]
+                        else:
+                            # user cleared everything, show top 3 again
+                            skills_counts = skills_counts[
+                                skills_counts["skill"].isin(top_skills)
+                            ]
+                            st.caption(
+                                "No skills selected — showing top 5 for this category.")
+
+                        # plot
+                        skill_chart = create_skill_line_chart(skills_counts)
+                        st.altair_chart(skill_chart, use_container_width=True)
+
+                    st.markdown('</div>', unsafe_allow_html=True)
+
+            # (B) Skills Desired
+            with c2:
+                st.markdown("""
+                    <style>
+                    .sticky-right { position: sticky; top: 1rem; }
+                    </style>
+                    """, unsafe_allow_html=True)
+                with st.container(border=True):
+                    st.markdown('<div class="tile">', unsafe_allow_html=True)
+
+                    sub_col, filter_col = st.columns([2, 1])
+                    with sub_col:
+                        st.subheader("Skills Desired")
+                    with filter_col:
+                        skill_type = st.selectbox(
+                            "",
+                            ["Language", "Database", "Platform", "Web Framework"],
+                            index=0,
+                            key="skills_desired_type",
+                            label_visibility="collapsed",
+                        )
+
+                    # aggregate
+                    skills_counts = compute_skill_counts(
+                        filtered_df,
+                        skill_type=skill_type,
+                        mapping=SKILL_WANT_COLS,
                         year_col="year",
-                        role_col="role",
                     )
-                    st.altair_chart(heatmap, use_container_width=True)
 
-            st.markdown('</div>', unsafe_allow_html=True)
+                    if skills_counts.empty:
+                        st.info("No skill data for chosen filters/range.")
+                    else:
+                        # figure out what skills are available for this type
+                        available_skills = (
+                            skills_counts["skill"]
+                            .dropna()
+                            .sort_values()
+                            .unique()
+                            .tolist()
+                        )
 
-        # (C) Learning Methods
-        with st.container(border=True):
-            st.markdown('<div class="tile">', unsafe_allow_html=True)
+                        # get top 3 by total count
+                        top_skills = (
+                            skills_counts.groupby("skill")["count"]
+                            .sum()
+                            .sort_values(ascending=False)
+                            .head(3)
+                            .index
+                            .tolist()
+                        )
 
-            sub_col, filter_col = st.columns([2, 1])
-            with sub_col:
-                st.subheader("Learning Methods Used")
-            with filter_col:
-                comp_series = filtered_df["comp"].dropna()
-                if not comp_series.empty:
-                    comp_min, comp_max = float(
-                        comp_series.min()), float(comp_series.max())
-                    salary_range_lm = st.slider(
-                        "Yearly Compensation Range (USD)",
-                        min_value=comp_min,
-                        max_value=comp_max,
-                        value=(comp_min, comp_max),
-                        key="salary_range_learning_methods",
+                        # card-level multiselect
+                        selected_skills_card = st.multiselect(
+                            "Skills to display",
+                            options=available_skills,
+                            default=top_skills,
+                            key=f"skills_desired_select_{skill_type.replace(' ', '_')}",
+                            help="Pick which skills to show for this category.",
+                        )
+
+                        # apply the selection (fallback to top 3 if user cleared all)
+                        if selected_skills_card:
+                            skills_counts = skills_counts[
+                                skills_counts["skill"].isin(
+                                    selected_skills_card)
+                            ]
+                        else:
+                            # user cleared everything, show top 3 again
+                            skills_counts = skills_counts[
+                                skills_counts["skill"].isin(top_skills)
+                            ]
+                            st.caption(
+                                "No skills selected — showing top 5 for this category.")
+
+                        # plot
+                        skill_chart = create_skill_line_chart(skills_counts)
+                        st.altair_chart(skill_chart, use_container_width=True)
+
+                    st.markdown('</div>', unsafe_allow_html=True)
+
+        # === RIGHT — (A) Median Salary  (B) Job Satisfaction  (C) Learning Methods ===
+        with right:
+            st.markdown("""
+                <style>
+                .sticky-right { position: sticky; top: 1rem; }
+                </style>
+                """, unsafe_allow_html=True)
+
+            # (A) Median Salary
+            with st.container(border=True):
+                st.markdown('<div class="tile">', unsafe_allow_html=True)
+
+                sub_col, filter_col = st.columns([2, 1])
+                with sub_col:
+                    st.subheader("Median Salary Trend")
+                with filter_col:
+                    comp_series = filtered_df["comp"].dropna()
+                    if not comp_series.empty:
+                        comp_min, comp_max = float(
+                            comp_series.min()), float(comp_series.max())
+                        salary_range = st.slider(
+                            "Yearly Compensation Range (USD)",
+                            min_value=comp_min,
+                            max_value=comp_max,
+                            value=(comp_min, comp_max),
+                            key="salary_range_multi",
+                        )
+                    else:
+                        salary_range = (0.0, 0.0)
+
+                if comp_series.empty:
+                    st.info("No compensation data available.")
+                else:
+                    # replace compensation stats fetch
+                    comp_stats_year = fetch_comp_stats_server(
+                        filtered_df, salary_range)
+                    if comp_stats_year.empty:
+                        st.info("No data for chosen filters/range.")
+                    else:
+                        box_chart = create_yearly_box_chart(
+                            comp_stats_year, year_col="year")
+                        st.altair_chart(box_chart, use_container_width=True)
+
+                st.markdown('</div>', unsafe_allow_html=True)
+
+            # (B) Job Satisfaction
+            with st.container(border=True):
+                st.markdown('<div class="tile">', unsafe_allow_html=True)
+
+                sub_col, filter_col = st.columns([2, 1])
+                with sub_col:
+                    st.subheader("Job Satisfaction Over Time")
+                with filter_col:
+                    comp_series = filtered_df["comp"].dropna()
+                    if not comp_series.empty:
+                        comp_min, comp_max = float(
+                            comp_series.min()), float(comp_series.max())
+                        salary_range_sat = st.slider(
+                            "Yearly Compensation Range (USD)",
+                            min_value=comp_min,
+                            max_value=comp_max,
+                            value=(comp_min, comp_max),
+                            key="salary_range_satisfaction",
+                        )
+                    else:
+                        salary_range_sat = (0.0, 0.0)
+
+                if comp_series.empty:
+                    st.info("No compensation data available.")
+                else:
+                    # replace job satisfaction fetch
+                    sat_df = fetch_job_sat_server(
+                        filtered_df, salary_range_sat)
+                    if sat_df.empty:
+                        st.info("No satisfaction data for chosen filters/range.")
+                    else:
+                        if not selected_roles:
+                            # no roles chosen globally, show top 5 by number of responses
+                            top_roles = (
+                                sat_df.groupby("role")["count"]
+                                .sum()
+                                .sort_values(ascending=False)
+                                .head(5)
+                                .index
+                            )
+                            sat_df = sat_df[sat_df["role"].isin(top_roles)]
+                            st.caption(
+                                "Showing top 5 roles by # of satisfaction responses. Select roles in the sidebar to view others.")
+                        else:
+                            sat_df = sat_df[sat_df["role"].isin(
+                                selected_roles)]
+
+                        heatmap = create_job_sat_heatmap(
+                            sat_df,
+                            year_col="year",
+                            role_col="role",
+                        )
+                        st.altair_chart(heatmap, use_container_width=True)
+
+                st.markdown('</div>', unsafe_allow_html=True)
+
+            # (C) Learning Methods
+            with st.container(border=True):
+                st.markdown('<div class="tile">', unsafe_allow_html=True)
+
+                sub_col, filter_col = st.columns([2, 1])
+                with sub_col:
+                    st.subheader("Learning Methods Used")
+                with filter_col:
+                    comp_series = filtered_df["comp"].dropna()
+                    if not comp_series.empty:
+                        comp_min, comp_max = float(
+                            comp_series.min()), float(comp_series.max())
+                        salary_range_lm = st.slider(
+                            "Yearly Compensation Range (USD)",
+                            min_value=comp_min,
+                            max_value=comp_max,
+                            value=(comp_min, comp_max),
+                            key="salary_range_learning_methods",
+                        )
+                    else:
+                        salary_range_lm = (0.0, 0.0)
+
+                if comp_series.empty:
+                    st.info("No compensation data available.")
+                else:
+                    lm_counts = compute_learning_method_counts(
+                        filtered_df,
+                        salary_range=salary_range_lm,
+                        learn_col="learn_code",
+                        year_col="year",
+                        top_n=8,
+                        min_share=None,
                     )
-                else:
-                    salary_range_lm = (0.0, 0.0)
 
-            if comp_series.empty:
-                st.info("No compensation data available.")
-            else:
-                lm_counts = compute_learning_method_counts(
-                    filtered_df,
-                    salary_range=salary_range_lm,
-                    learn_col="learn_code",
-                    year_col="year",
-                    top_n=8,
-                    min_share=None,
-                )
+                    if lm_counts.empty:
+                        st.info("No learning-method data for current filters.")
+                    else:
+                        chart = create_learning_methods_pie(
+                            lm_counts, label_min_share=0.0)
+                        st.altair_chart(chart, use_container_width=True)
 
-                if lm_counts.empty:
-                    st.info("No learning-method data for current filters.")
-                else:
-                    chart = create_learning_methods_pie(
-                        lm_counts, label_min_share=0.0)
-                    st.altair_chart(chart, use_container_width=True)
+                st.markdown('</div>', unsafe_allow_html=True)
 
-            st.markdown('</div>', unsafe_allow_html=True)
+    finally:
+        # Always re-enable interaction (success, error, or exception)
+        set_interaction_enabled(True)
 
 
 if __name__ == "__main__":

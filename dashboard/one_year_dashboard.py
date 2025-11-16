@@ -51,6 +51,33 @@ import pandas as pd
 import streamlit as st
 import altair as alt
 
+# --- Interaction control helper ---
+
+
+def set_interaction_enabled(enabled: bool):
+    if not enabled:
+        st.markdown("""
+        <style>
+        .block-container { pointer-events: none; }
+        .loading-overlay {
+            position: fixed; inset: 0;
+            background: rgba(255,255,255,0.65);
+            backdrop-filter: blur(2px);
+            z-index: 10000;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.1rem; font-weight: 600; color: #333;
+        }
+        </style>
+        <div class="loading-overlay">Loading…</div>
+        """, unsafe_allow_html=True)
+    else:
+        st.markdown("""
+        <style>
+        .block-container { pointer-events: auto; }
+        .loading-overlay { display: none; }
+        </style>
+        """, unsafe_allow_html=True)
+
 # Loading Supabase client
 
 
@@ -593,8 +620,11 @@ def render_one_year(active_tab="One-Year") -> None:
         """, unsafe_allow_html=True)
 
     # ---------- load ----------
+    set_interaction_enabled(False)  # disable interactions while building
     df = load_responses_supabase()
     if df.empty:
+        # re-enable so user can interact elsewhere / see error
+        set_interaction_enabled(True)
         st.error("No data returned from Supabase. Check table name and credentials.")
         return
 
@@ -841,6 +871,8 @@ def render_one_year(active_tab="One-Year") -> None:
                 sat_chart = create_satisfaction_bar_chart(sat_df)
                 st.altair_chart(sat_chart, use_container_width=True)
             st.markdown('</div>', unsafe_allow_html=True)
+
+    set_interaction_enabled(True)  # re-enable after finished rendering
 
 
 if __name__ == "__main__":
