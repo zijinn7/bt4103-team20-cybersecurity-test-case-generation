@@ -199,7 +199,12 @@ def load_responses_supabase(max_rows: int | None = None) -> pd.DataFrame:
     for col in ["comp", "work_exp", "job_sat", "year", "id"]:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
+<<<<<<< Updated upstream
             
+=======
+    df = optimize_types(df)
+    # st.caption(f"Loaded {len(df):,} rows (no sampling).")
+>>>>>>> Stashed changes
     return df
 
 # ---------------------------------------------------------------------------
@@ -794,6 +799,14 @@ def render_multi_year(active_tab="Multi-Year") -> None:
             st.markdown('</div>', unsafe_allow_html=True)
 
         # === LEFT — Row 2: (A) Skills Worked With  (B) Skills Desired ===
+        # Shared skill type selector (controls both charts)
+        shared_skill_type = st.selectbox(
+            "Skill Category",
+            ["Language", "Database", "Platform", "Web Framework"],
+            index=0,
+            key="skills_shared_type",
+        )
+
         c1, c2 = st.columns(2, gap="large")
 
         # (A) Skills Worked With
@@ -809,15 +822,8 @@ def render_multi_year(active_tab="Multi-Year") -> None:
                 sub_col, filter_col = st.columns([2, 1])
                 with sub_col:
                     st.subheader("Skills Worked With")
-                with filter_col:
-                    skill_type = st.selectbox(
-                        "",
-                        ["Language", "Database", "Platform", "Web Framework"],
-                        index=0,
-                        key="skills_worked_type",
-                        label_visibility="collapsed",
-                    )
-
+                # Removed per-card selectbox; using shared_skill_type instead
+                skill_type = shared_skill_type
                 # aggregate
                 skills_counts = compute_skill_counts(
                     filtered_df,
@@ -889,15 +895,8 @@ def render_multi_year(active_tab="Multi-Year") -> None:
                 sub_col, filter_col = st.columns([2, 1])
                 with sub_col:
                     st.subheader("Skills Desired")
-                with filter_col:
-                    skill_type = st.selectbox(
-                        "",
-                        ["Language", "Database", "Platform", "Web Framework"],
-                        index=0,
-                        key="skills_desired_type",
-                        label_visibility="collapsed",
-                    )
-
+                # Removed per-card selectbox; using shared_skill_type instead
+                skill_type = shared_skill_type
                 # aggregate
                 skills_counts = compute_skill_counts(
                     filtered_df,

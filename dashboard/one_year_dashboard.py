@@ -778,15 +778,11 @@ def render_one_year(active_tab="One-Year") -> None:
                 skills_type = st.selectbox(
                     "",
                     ['Language', 'Database', 'Web Framework',
-                        'Cloud Platform', 'Dev Environment'],
-                    index=None,
-                    placeholder="Choose a skill category",
+                     'Cloud Platform', 'Dev Environment'],
+                    index=0,
                     key="skills_type",
                     label_visibility="collapsed"
                 )
-                if skills_type is None:
-                    skills_type = 'Language'  # fallback default
-
                 skills_roles = st.multiselect(
                     "",
                     options=distinct_roles,
