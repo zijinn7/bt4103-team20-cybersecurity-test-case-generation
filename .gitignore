@@ -5,3 +5,4 @@ __pycache__/
 venv/
 */.venv/
 dashboard/.streamlit/secrets.toml
+supabase_views.sql
