@@ -555,32 +555,57 @@ def create_skills_diverging_dot_chart(skills_df: pd.DataFrame, title: str) -> al
     text_work_left = base.transform_filter("datum.worked_pct <= datum.want_pct").mark_text(
         align='right', dx=-10, baseline='middle', color=colour_worked, fontSize=11
     ).encode(
-        y="skill:N", x="worked_pct:Q", text="worked_label:N"
+        y="skill:N", x="worked_pct:Q", text="worked_label:N",
+        tooltip=[
+            alt.Tooltip("skill:N", title="Skill"),
+            alt.Tooltip("worked_pct:Q", title="Worked With (%)", format=".1f"),
+            alt.Tooltip(
+                "want_pct:Q", title="Want To Work With (%)", format=".1f"),
+        ],
     )
 
     text_work_right = base.transform_filter("datum.worked_pct > datum.want_pct").mark_text(
         align='left', dx=10, baseline='middle', color=colour_worked, fontSize=11
     ).encode(
-        y="skill:N", x="worked_pct:Q", text="worked_label:N"
+        y="skill:N", x="worked_pct:Q", text="worked_label:N",
+        tooltip=[
+            alt.Tooltip("skill:N", title="Skill"),
+            alt.Tooltip("worked_pct:Q", title="Worked With (%)", format=".1f"),
+            alt.Tooltip(
+                "want_pct:Q", title="Want To Work With (%)", format=".1f"),
+        ],
     )
 
     text_want_right = base.transform_filter("datum.want_pct >= datum.worked_pct").mark_text(
         align='left', dx=10, baseline='middle', color=colour_want, fontSize=11
     ).encode(
-        y="skill:N", x="want_pct:Q", text="want_label:N"
+        y="skill:N", x="want_pct:Q", text="want_label:N",
+        tooltip=[
+            alt.Tooltip("skill:N", title="Skill"),
+            alt.Tooltip("worked_pct:Q", title="Worked With (%)", format=".1f"),
+            alt.Tooltip(
+                "want_pct:Q", title="Want To Work With (%)", format=".1f"),
+        ],
     )
 
     text_want_left = base.transform_filter("datum.want_pct < datum.worked_pct").mark_text(
         align='right', dx=-10, baseline='middle', color=colour_want, fontSize=11
     ).encode(
-        y="skill:N", x="want_pct:Q", text="want_label:N"
+        y="skill:N", x="want_pct:Q", text="want_label:N",
+        tooltip=[
+            alt.Tooltip("skill:N", title="Skill"),
+            alt.Tooltip("worked_pct:Q", title="Worked With (%)", format=".1f"),
+            alt.Tooltip(
+                "want_pct:Q", title="Want To Work With (%)", format=".1f"),
+        ],
     )
 
     chart = (track_work + track_want + dot_worked + dot_want +
              text_work_left + text_work_right + text_want_left + text_want_right
-             ).configure_view(strokeOpacity=0).configure_axisX(
-        grid=True, gridOpacity=0.08, tickCount=11
-    ).configure_title(fontSize=14, anchor='start')
+             )\
+        .configure_view(strokeOpacity=0)\
+        .configure_axisX(grid=True, gridOpacity=0.08, tickCount=11)\
+        .configure_title(fontSize=14, anchor='start')
 
     return chart
 
