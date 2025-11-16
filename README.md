@@ -112,9 +112,25 @@ If you see “JSON could not be generated” or Cloudflare 5xx:
 ```
 bt4103-team20/
 ├─ dashboard/
-│  ├─ streamlit_app.py           # Combined entrypoint (One-Year + Multi-Year)
-│  ├─ one_year_dashboard.py      # 2025 Global Landscape
-│  └─ multi_year_dashboard.py    # 2020–2025 Trends
+│  ├─ streamlit_app.py              # Combined entrypoint (One-Year + Multi-Year)
+│  ├─ one_year_dashboard.py         # 2025 Global Landscape
+│  ├─ multi_year_dashboard.py       # 2020–2025 Trends
+│  └─ .streamlit/                   # Local Streamlit config & secrets
+│     ├─ config.toml
+(untracked secrets)
+│     └─ secrets.toml
+├─ data/
+│  ├─ raw/                          # Original survey CSVs
+│  │  ├─ multi_year_survey_*.csv
+│  │  └─ survey_results_pu*.csv
+│  └─ processed/                    # Cleaned / transformed datasets
+│     ├─ multi_year_cleaned_*.csv
+│     └─ one_year_cleaned_*.csv
+├─ .devcontainer/                   # Dev container configuration (optional)
+├─ .gitattributes
+├─ .gitignore
+├─ data_preprocessing.ipynb         # Notebook for cleaning (example)
+├─ BT4103_dashboard_*.ipynb         # Additional exploratory notebook(s)
 ├─ requirements.txt
 └─ README.md
 ```
