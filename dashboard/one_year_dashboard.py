@@ -774,12 +774,11 @@ def render_one_year(active_tab="One-Year") -> None:
             with sub_col:
                 st.subheader("Worked With vs Desired Skills")
             with filter_col:
-                # keep your existing controls
                 skills_type = st.selectbox(
                     "",
-                    ['Language', 'Database', 'Web Framework',
-                     'Cloud Platform', 'Dev Environment'],
-                    index=0,
+                    # derive options from data mapping
+                    list(SKILL_COLS.keys()),
+                    index=0,                  # default to first (Language)
                     key="skills_type",
                     label_visibility="collapsed"
                 )

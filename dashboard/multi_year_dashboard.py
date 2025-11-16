@@ -230,7 +230,7 @@ def load_responses_supabase(max_rows: int | None = None) -> pd.DataFrame:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
     df = optimize_types(df)
-    st.caption(f"Loaded {len(df):,} rows (no sampling).")
+    # # st.caption(f"Loaded {len(df):,} rows (no sampling).")
     return df
 
 # --- Fast, memory‑lean skill counting (no explode of full rows) ---
